@@ -1,0 +1,6 @@
+dist/
+.qa/
+LumineData/
+__pycache__/
+*.pyc
+
