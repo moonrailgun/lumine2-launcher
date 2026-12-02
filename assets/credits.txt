@@ -1,0 +1,17 @@
+Lumine 2 Launcher
+
+推理引擎、游戏提示词和 Lumine2 标志来自 LumineResearch/Lumine2。
+https://github.com/LumineResearch/Lumine2
+https://github.com/LumineResearch/Lumine2/blob/main/docs/logo.png
+
+Windows 原生运行环境使用 moonrailgun/Lumine2 的固定版本。
+https://github.com/moonrailgun/Lumine2/tree/422444ecce3da764849d7cf6c861535f0f7d9fc5
+
+模型权重来自 LumineResearch/Lumine2。
+https://huggingface.co/LumineResearch/Lumine2/tree/64536d015fde3c5b519b05b314ada4c64beb646f
+
+首页插画为本启动器生成的《原神》旅行者荧同人图。《原神》角色与相关标识属于其权利人。启动器由社区独立开发。
+
+悬浮输入的单字读音取自 Unicode 17.0 Unihan 数据，词组由本项目整理。
+https://www.unicode.org/Public/17.0.0/ucd/Unihan.zip
+
