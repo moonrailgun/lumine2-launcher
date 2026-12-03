@@ -89,6 +89,10 @@ internal static class Storage {
     private class ModelMetadata {public long total_size {get;set;}}
 }
 internal class Settings {
+    public bool showGameFps {get;set;}
+    public bool showFrameTime {get;set;}
+    public bool showInferenceMs {get;set;}
+    public Settings(){showGameFps=true;showFrameTime=true;showInferenceMs=true;}
     public bool? usageStatistics {get;set;}
     public string runtime {get;set;}
     public string model {get;set;}
@@ -133,7 +137,8 @@ internal class Settings {
         return s;
     }
     public void Save() {
-        var obj=new Settings {runtime=Portable(runtime),model=Portable(model),template=Portable(template),preset=preset,goal=goal,usageStatistics=usageStatistics};
+        var obj=new Settings {runtime=Portable(runtime),model=Portable(model),template=Portable(template),preset=preset,goal=goal,usageStatistics=usageStatistics,
+            showGameFps=showGameFps,showFrameTime=showFrameTime,showInferenceMs=showInferenceMs};
         Storage.AtomicWrite(ConfigFile,Storage.Json.Serialize(obj),new UTF8Encoding(false));
     }
 }

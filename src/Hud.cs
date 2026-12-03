@@ -12,8 +12,9 @@ using Forms=System.Windows.Forms;
 
 namespace Lumine {
 internal sealed class Hud : Window {
-    readonly TextBlock phase,reason,action,heading,editor,hint;
+    readonly TextBlock phase,reason,action,heading,editor,hint,metrics,previousGoal;
     readonly Border composer;
+    readonly StackPanel modelOutput;
     readonly StringBuilder draft=new StringBuilder();
     IntPtr handle,keyboard,target;
     HookFn callback;
@@ -25,6 +26,9 @@ internal sealed class Hud : Window {
     readonly byte[] keyState=new byte[256];
     readonly DispatcherTimer anchor;
     bool allSelected;
+    bool showFps,showFrameTime,showInference;
+    int inferenceMs=-1,gamePid;
+    GameFrames frames;
     int lastX=Int32.MinValue,lastY=Int32.MinValue;
     static SolidColorBrush B(string color){return (SolidColorBrush)new BrushConverter().ConvertFromString(color);}
     static TextBlock Label(string text,int size,string color,bool bold=false) {
@@ -40,11 +44,16 @@ internal sealed class Hud : Window {
         var top=new DockPanel();var lamp=new Border{Width=7,Height=7,CornerRadius=new CornerRadius(4),Background=B("#FFCF63"),Margin=new Thickness(0,0,8,0),VerticalAlignment=VerticalAlignment.Center};
         top.Children.Add(lamp);top.Children.Add(Label("Lumine 2",13,"#FFDA80",true));stack.Children.Add(top);
         phase=Label("连接模型",16,"#F0F4FA",true);stack.Children.Add(phase);
-        heading=Label("最近的模型思考",10,"#A4AEC0");heading.Margin=new Thickness(0,8,0,0);stack.Children.Add(heading);
-        reason=Label("等待模型输出…",13,"#DCE2EC");reason.MaxHeight=82;stack.Children.Add(reason);
-        action=Label("",11,"#8DADBA");stack.Children.Add(action);
+        metrics=Label("",12,"#FFDA80");metrics.Visibility=Visibility.Collapsed;stack.Children.Add(metrics);
+        modelOutput=new StackPanel();stack.Children.Add(modelOutput);
+        heading=Label("最近的模型思考",10,"#A4AEC0");heading.Margin=new Thickness(0,8,0,0);modelOutput.Children.Add(heading);
+        reason=Label("等待模型输出…",13,"#DCE2EC");reason.MaxHeight=82;modelOutput.Children.Add(reason);
+        action=Label("",11,"#8DADBA");modelOutput.Children.Add(action);
         composer=new Border{Margin=new Thickness(0,9,0,2),Background=B("#202F40"),CornerRadius=new CornerRadius(5),Padding=new Thickness(9),Visibility=Visibility.Collapsed};
-        editor=Label("",14,"#F3F8FA");editor.MaxHeight=100;composer.Child=editor;stack.Children.Add(composer);
+        var editPanel=new StackPanel();composer.Child=editPanel;
+        editPanel.Children.Add(Label("修改游戏目标",16,"#FFDA80",true));
+        previousGoal=Label("",12,"#B7C5D6");previousGoal.MaxHeight=49;editPanel.Children.Add(previousGoal);
+        editor=Label("",15,"#F3F8FA");editor.MaxHeight=110;editPanel.Children.Add(editor);stack.Children.Add(composer);
         hint=Label("Ctrl+Alt+Space 更改目标   ·   Ctrl+F12 停止",10,"#9BAAC0");stack.Children.Add(hint);
         Content=new Border{BorderBrush=B("#38515A"),BorderThickness=new Thickness(1),Child=stack};
         SourceInitialized+=delegate {
@@ -56,30 +65,73 @@ internal sealed class Hud : Window {
             Position();
         };
         anchor=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(600)};
-        anchor.Tick+=delegate {if(IsVisible) Position();};
-        IsVisibleChanged+=delegate{if(IsVisible){lastX=Int32.MinValue;Position();anchor.Start();}else anchor.Stop();};
-        Closed+=delegate{EndCompose();anchor.Stop();};
+        anchor.Tick+=delegate {if(IsVisible){Position();RefreshMetrics();}};
+        SizeChanged+=delegate{if(IsVisible)Position();};
+        IsVisibleChanged+=delegate{if(IsVisible){lastX=Int32.MinValue;Position();anchor.Start();}else anchor.Stop();UpdateSampler();};
+        Closed+=delegate{EndCompose();anchor.Stop();StopSampler();};
     }
     IntPtr Hook(IntPtr hwnd,int msg,IntPtr w,IntPtr l,ref bool handled) {
         if(msg==0x21){handled=true;return new IntPtr(3);}
         if(msg==0x84){handled=true;return new IntPtr(-1);}
         return IntPtr.Zero;
     }
-    public void Attach(IntPtr hwnd,bool useChinese=true){target=hwnd;chinese=useChinese;if(handle!=IntPtr.Zero)Position();}
+    public void Attach(IntPtr hwnd,bool useChinese=true,int pid=0){
+        StopSampler();target=hwnd;gamePid=pid;chinese=useChinese;inferenceMs=-1;SetGoal("");
+        UpdateSampler();if(handle!=IntPtr.Zero)Position();
+    }
+    public void SetGoal(string goal){previousGoal.Text="当前目标  "+goal;}
+    public void Configure(bool fps,bool frameTime,bool inference){
+        showFps=fps;showFrameTime=frameTime;showInference=inference;UpdateSampler();RefreshMetrics();
+    }
+    void StopSampler(){if(frames!=null){frames.Dispose();frames=null;}}
+    void UpdateSampler(){
+        if(!IsVisible||gamePid<=0||(!showFps&&!showFrameTime)){StopSampler();return;}
+        if(frames==null)frames=new GameFrames(gamePid);
+    }
+    void RefreshMetrics(){
+        bool failed=false;
+        double ms=frames==null?0:frames.Read(out failed);
+        string missing=failed?"不可用":"—";
+        var items=new System.Collections.Generic.List<string>(3);
+        if(showFps)items.Add("FPS  "+(ms>0?(1000/ms).ToString("0"):missing));
+        if(showFrameTime)items.Add("帧耗时  "+(ms>0?ms.ToString("0.0")+" ms":missing));
+        if(showInference)items.Add("推理  "+(inferenceMs>=0?inferenceMs+" ms":"—"));
+        metrics.Text=String.Join("   ·   ",items);metrics.Visibility=items.Count>0?Visibility.Visible:Visibility.Collapsed;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct RectPx{public int left,top,right,bottom;}
+    [StructLayout(LayoutKind.Sequential)] struct PointPx{public int x,y;}
+    [DllImport("user32")] static extern bool GetClientRect(IntPtr hwnd,out RectPx rect);
+    [DllImport("user32")] static extern bool ClientToScreen(IntPtr hwnd,ref PointPx origin);
     void Position() {
         if(handle==IntPtr.Zero) return;
         var area=Forms.Screen.FromHandle(target==IntPtr.Zero?handle:target).WorkingArea;
-        double scale=Desktop.GetDpiForWindow(handle)/96.0;
-        int x=area.Right-(int)Math.Round((Width+18)*scale),y=area.Top+(int)Math.Round(18*scale);
+        double scale=Math.Max(1,Desktop.GetDpiForWindow(handle)/96.0);
+        var origin=new PointPx();RectPx bounds;
+        if(target!=IntPtr.Zero){
+            if(Desktop.GetForegroundWindow()!=target || !GetClientRect(target,out bounds) || !ClientToScreen(target,ref origin)){
+                if(IsComposing)EndCompose();Opacity=0;return;
+            }
+            area=System.Drawing.Rectangle.Intersect(area,new System.Drawing.Rectangle(origin.x,origin.y,bounds.right,bounds.bottom));
+            if(area.Width<50||area.Height<50){Opacity=0;return;}
+        }
+        Opacity=1;
+        double desired=Math.Min(IsComposing?470:322,Math.Max(48,area.Width/scale-16));
+        if(Width!=desired)Width=desired;
+        int w=(int)Math.Ceiling(Width*scale),h=(int)Math.Ceiling(ActualHeight*scale),pad=(int)Math.Round(12*scale);
+        int x=IsComposing?area.Left+(area.Width-w)/2:area.Right-w-pad;
+        // Keep the editor above the game's health and hotbar while it grows upwards.
+        int bottomInset=(int)Math.Round(Math.Min(96*scale,area.Height*0.14));
+        int y=IsComposing?area.Bottom-bottomInset-h:area.Top+pad;
+        x=Math.Max(area.Left,x);y=Math.Max(area.Top,Math.Min(y,area.Bottom-h));
         if(x==lastX && y==lastY)return;lastX=x;lastY=y;
         Desktop.SetWindowPos(handle,new IntPtr(-1),x,y,0,0,0x15);
     }
     public void Stage(string s){phase.Text=s;}
     public void Result(string thought,string keys,int ms){
         if(!String.IsNullOrWhiteSpace(thought)) reason.Text=thought;
-        action.Text=keys+"    ·    "+ms+" ms";
+        action.Text=keys;inferenceMs=ms;RefreshMetrics();
     }
-    public void ResetThought(){reason.Text="等待新目标的模型输出…";action.Text="";}
+    public void ResetThought(){reason.Text="等待新目标的模型输出…";action.Text="";inferenceMs=-1;RefreshMetrics();}
     public bool IsComposing {get{return keyboard!=IntPtr.Zero;}}
     public void ToggleCompose(){
         if(IsComposing){EndCompose();return;}
@@ -88,8 +140,8 @@ internal sealed class Hud : Window {
         keyboard=SetWindowsHookEx(13,callback,GetModuleHandle(null),0);
         if(keyboard==IntPtr.Zero) throw new Win32Exception();
         draft.Clear();pinyin.Clear();Array.Clear(held,0,held.Length);Array.Clear(keyState,0,keyState.Length);allSelected=false;
-        composer.Visibility=Visibility.Visible;
-        DrawDraft();
+        modelOutput.Visibility=Visibility.Collapsed;composer.Visibility=Visibility.Visible;
+        DrawDraft();Position();
     }
     void DrawDraft(){
         var reading=pinyin.Preview();
@@ -101,7 +153,7 @@ internal sealed class Hud : Window {
     }
     public void EndCompose(){
         if(keyboard!=IntPtr.Zero) {UnhookWindowsHookEx(keyboard);keyboard=IntPtr.Zero;}
-        composer.Visibility=Visibility.Collapsed;hint.Text="Ctrl+Alt+Space 更改目标   ·   Ctrl+F12 停止";
+        modelOutput.Visibility=Visibility.Visible;composer.Visibility=Visibility.Collapsed;hint.Text="Ctrl+Alt+Space 更改目标   ·   Ctrl+F12 停止";
     }
     void Append(string s){
         if(String.IsNullOrEmpty(s))return;

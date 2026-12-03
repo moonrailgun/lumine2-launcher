@@ -370,6 +370,12 @@
       </StackPanel>
 
       <TextBlock x:Name="DownloadStatus" Margin="1,16,0,0" FontSize="13" Foreground="#403A2E" Text="就绪"/>
+      <TextBlock Text="游戏覆层" FontSize="17" FontWeight="SemiBold" Margin="0,24,0,9" Foreground="{StaticResource Muted}"/>
+      <WrapPanel>
+       <CheckBox x:Name="HudFps" Content="游戏 FPS" Margin="0,2,18,3" ToolTip="所选游戏进程每秒呈现的帧数"/>
+       <CheckBox x:Name="HudFrameTime" Content="帧耗时" Margin="0,2,18,3" ToolTip="最近两秒内每帧的平均呈现间隔"/>
+       <CheckBox x:Name="HudInference" Content="推理耗时" Margin="0,2,0,3" ToolTip="最近一次模型推理所用的毫秒数"/>
+      </WrapPanel>
       <CheckBox x:Name="UsageStatistics" Margin="0,22,0,0" HorizontalAlignment="Left" FontSize="12" Foreground="{StaticResource Muted}"
        Content="发送应用使用统计" ToolTip="向 Tianji 发送版本、页面访问、模型与会话事件、请求耗时及异常类型。"/>
      </StackPanel>

@@ -110,6 +110,15 @@ internal sealed class Launcher {
             }
         }
         hud=new Hud(SubmitGoal,StopRun);
+        var fps=Get<CheckBox>("HudFps");var frameTime=Get<CheckBox>("HudFrameTime");var inference=Get<CheckBox>("HudInference");
+        fps.IsChecked=settings.showGameFps;frameTime.IsChecked=settings.showFrameTime;inference.IsChecked=settings.showInferenceMs;
+        hud.Configure(settings.showGameFps,settings.showFrameTime,settings.showInferenceMs);
+        RoutedEventHandler overlayChanged=delegate{
+            settings.showGameFps=fps.IsChecked==true;settings.showFrameTime=frameTime.IsChecked==true;settings.showInferenceMs=inference.IsChecked==true;
+            hud.Configure(settings.showGameFps,settings.showFrameTime,settings.showInferenceMs);
+            try{settings.Save();}catch(Exception ex){Fail(ex.Message);}
+        };
+        foreach(var box in new[]{fps,frameTime,inference}){box.Checked+=overlayChanged;box.Unchecked+=overlayChanged;}
         Box("RuntimePath").Text=settings.runtime;Box("ModelPath").Text=settings.model;
         Box("GoalInput").Text=settings.goal;Box("GoalInput").MaxLength=2048;
         var combo=Get<ComboBox>("GamePreset");
@@ -120,7 +129,7 @@ internal sealed class Launcher {
         Click("NavConsole",delegate{Nav("Console");});Click("NavLibrary",delegate{Nav("Library");});Click("NavHistory",delegate{Nav("History");});
         Click("PickRuntime",delegate{Pick("RuntimePath");});Click("PickModel",delegate{Pick("ModelPath");});
         Click("Credits",delegate{
-            string notice=String.Join("\n\n",new[]{Storage.ReadResource("credits.txt"),Storage.ReadResource("Lumine-Apache-2.0.txt"),Storage.ReadResource("Unicode-license.txt")});
+            string notice=String.Join("\n\n",new[]{Storage.ReadResource("credits.txt"),Storage.ReadResource("Lumine-Apache-2.0.txt"),Storage.ReadResource("Unicode-license.txt"),Storage.ReadResource("PresentMon-LICENSE.txt")});
             var credits=new Window{Title="Lumine 2 Launcher · 来源与许可",Width=660,Height=500,Owner=main,WindowStartupLocation=WindowStartupLocation.CenterOwner,
                 Content=new TextBox{Text=notice,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(18)}};
             AutomationProperties.SetAutomationId(credits,"CreditsWindow");
@@ -443,7 +452,7 @@ internal sealed class Launcher {
                 new Dictionary<string,string>{{"PYTHONPATH",Path.Combine(settings.runtime,"client")},{"NO_PROXY","127.0.0.1,localhost,::1"}});
             worker=child;
             child.Send(new{goal=settings.goal,preset=settings.preset=="custom"?"genshin_impact_cn":settings.preset,template=settings.preset=="custom"?settings.template:null});
-            hud.Attach(target.Handle,!settings.preset.EndsWith("_en",StringComparison.Ordinal));hud.ResetThought();hud.Show();
+            hud.Attach(target.Handle,!settings.preset.EndsWith("_en",StringComparison.Ordinal),target.Pid);hud.ResetThought();hud.Show();
             Text("LiveThought","等待模型输出…");Text("LiveAction","");Stage("连接目标窗口");Status("会话运行中");Refresh();
             Trace("启动会话 · "+target.Title);main.WindowState=WindowState.Minimized;Desktop.Focus(target.Handle);
             int code=await child.Completion;
@@ -492,7 +501,7 @@ internal sealed class Launcher {
         if(type=="stage"){if(!stopPending)Stage((string)m["value"]);return;}
         if(m.ContainsKey("version") && Convert.ToInt32(m["version"])<desiredVersion)return;
         if(type=="accepted"){Stage("正在切换目标");return;}
-        if(type=="applied"){lastVersion=Convert.ToInt32(m["version"]);hud.ResetThought();Text("LiveThought","等待新目标的模型输出…");Trace("目标生效 · "+(string)m["goal"]);return;}
+        if(type=="applied"){lastVersion=Convert.ToInt32(m["version"]);hud.SetGoal((string)m["goal"]);hud.ResetThought();Text("LiveThought","等待新目标的模型输出…");Trace("目标生效 · "+(string)m["goal"]);return;}
         if(type=="error"||type=="stopped"){
             if(type=="error")telemetry.WorkerError();
             workerTail=Convert.ToString(m["detail"]);Trace("会话 · "+workerTail);Stage(workerTail);return;
