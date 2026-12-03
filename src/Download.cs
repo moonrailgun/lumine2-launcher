@@ -20,10 +20,36 @@ internal sealed class Transfer {
     public readonly long Done,Total; public readonly string Message;
     public Transfer(long done,long total,string message){Done=done;Total=total;Message=message;}
 }
+internal sealed class ModelSpace {
+    public long ToDownload,AdditionalBytes;
+    public string Conflict;
+}
 internal sealed class ModelDownload {
     // Bounded ranges also work with download gateways that cap a single response.
     const long Chunk = 16L*1024*1024;
     static readonly HttpClient Http = new HttpClient {Timeout=TimeSpan.FromMinutes(5)};
+    static string Partial(string path,Release release) {
+        return path+"."+release.revision.Substring(0,8)+".partial";
+    }
+    public static ModelSpace Measure(string dir,Release release) {
+        var plan=new ModelSpace();
+        long balance=0;
+        foreach(var item in release.files) {
+            string path=Path.Combine(dir,item.name);
+            var final=new FileInfo(path);
+            if(final.Exists){
+                if(final.Length!=item.size && plan.Conflict==null)plan.Conflict=item.name;
+                continue;
+            }
+            var part=new FileInfo(Partial(path,release));
+            long length=part.Exists?part.Length:0;
+            plan.ToDownload+=item.size-(length<=item.size?length:0);
+            // Oversized partials are truncated when their turn comes, not all at startup.
+            balance+=item.size-length;
+            plan.AdditionalBytes=Math.Max(plan.AdditionalBytes,balance);
+        }
+        return plan;
+    }
     public static Task Download(string dir,IProgress<Transfer> progress,CancellationToken token,Telemetry tracking=null) {
         var release=Release.Official();
         return Run(dir,release,new Uri("https://huggingface.co/"+release.repo+"/resolve/"+release.revision+"/"),progress,token,tracking:tracking);
@@ -32,6 +58,13 @@ internal sealed class ModelDownload {
         Directory.CreateDirectory(dir);
         // Distinct portable launcher copies may point at the same checkpoint.
         using (var guard=new FileStream(Path.Combine(dir,".lumine-download.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)) {
+            await Task.Run(delegate{
+                var space=Measure(dir,release);
+                if(space.Conflict!=null)throw new InvalidDataException(space.Conflict+" 已存在，但文件大小与官方权重不同。请核对模型目录。");
+                long? available=MachineDiagnostics.FreeSpace(dir);
+                if(available.HasValue && space.AdditionalBytes>available.Value)
+                    throw new IOException(MachineDiagnostics.DiskShortfall(space.AdditionalBytes-available.Value));
+            },token).ConfigureAwait(false);
             long total=release.files.Sum(f=>f.size),finished=0;
             foreach(var item in release.files) {
                 token.ThrowIfCancellationRequested();
@@ -41,7 +74,7 @@ internal sealed class ModelDownload {
                     if(new FileInfo(path).Length!=item.size || !await Valid(path,item.sha256,token).ConfigureAwait(false))
                         throw new InvalidDataException(item.name+" 已存在，但与官方校验值不同。请选择新的模型目录，或移走该文件后重试。");
                 } else {
-                    string part=path+"."+release.revision.Substring(0,8)+".partial";
+                    string part=Partial(path,release);
                     using(var output=new FileStream(part,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.Read,262144,true)) {
                         if(output.Length>item.size) output.SetLength(0);
                         output.Position=output.Length;
