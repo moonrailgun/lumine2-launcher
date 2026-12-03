@@ -22,6 +22,10 @@ jobs:
           if ($LASTEXITCODE) { throw 'Input check failed' }
           & "$env:RUNNER_TEMP\Checks.exe" child-job
           if ($LASTEXITCODE) { throw 'Process cleanup check failed' }
+          & "$env:RUNNER_TEMP\Checks.exe" diagnostics
+          if ($LASTEXITCODE) { throw 'Diagnostics check failed' }
+          & "$env:RUNNER_TEMP\Checks.exe" frame-samples
+          if ($LASTEXITCODE) { throw 'Game frame sampling check failed' }
       - name: Publish executable as a stable release
         shell: powershell
         env:
