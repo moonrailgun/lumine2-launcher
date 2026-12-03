@@ -17,10 +17,59 @@ using System.Windows.Media.Imaging;
 
 namespace Lumine {
 internal static class Checks {
+    static void CheckPresentSamples(){
+        var sample=new PresentSamples(42);
+        sample.Read("Application,ProcessID,SwapChainAddress,TimeInSeconds");
+        Require(!sample.Read("other.exe,9,1,1.0"),"game PID filter");
+        Require(!sample.Read("game,client.exe,42,0,NaN"),"invalid event clock");
+        for(int i=0;i<121;i++){
+            string time=(i/60.0).ToString("R",System.Globalization.CultureInfo.InvariantCulture);
+            sample.Read("game,client.exe,42,0,"+time);
+            if(i%2==0)sample.Read("game,client.exe,42,1,"+time);
+        }
+        Require(Math.Abs(1000/sample.FrameMs()-60)<0.01,"dominant swap chain without double counting");
+        sample.Read("game.exe,42,1,10");
+        Require(sample.FrameMs()==0,"old frames expire");
+        var settings=Storage.Json.Deserialize<Settings>("{}");
+        Require(settings.showGameFps && settings.showFrameTime && settings.showInferenceMs,"defaults for older installations");
+        settings.showGameFps=false;
+        Require(!Storage.Json.Deserialize<Settings>(Storage.Json.Serialize(settings)).showGameFps,"explicitly disabled FPS");
+    }
     class Reporter : IProgress<Transfer> {
         public long Done;
         public CancellationTokenSource Stop;
         public void Report(Transfer t){Done=t.Done;if(Stop!=null && t.Done>=20*1024*1024)Stop.Cancel();}
+    }
+    static void CheckDiagnostics() {
+        var release=new Release {revision="1234567890",files=new[]{new WeightFile{name="shard",size=100}}};
+        var dir=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"lumine-disk-"+Guid.NewGuid().ToString("N")));
+        try {
+            Require(ModelDownload.Measure(dir.FullName,release).ToDownload==100,"new model");
+            string part=Path.Combine(dir.FullName,"shard.12345678.partial");
+            File.WriteAllBytes(part,new byte[40]);
+            Require(ModelDownload.Measure(dir.FullName,release).ToDownload==60,"resume the pinned revision");
+            File.WriteAllBytes(part,new byte[120]);
+            var restarted=ModelDownload.Measure(dir.FullName,release);
+            Require(restarted.ToDownload==100 && restarted.AdditionalBytes==0,"oversized partial reuses space");
+            File.WriteAllBytes(Path.Combine(dir.FullName,"shard"),new byte[100]);
+            Require(ModelDownload.Measure(dir.FullName,release).ToDownload==0,"existing model needs verification only");
+            var huge=new Release {revision="1234567890",files=new[]{new WeightFile{name="huge",size=Int64.MaxValue/4}}};
+            try {
+                ModelDownload.Run(dir.FullName,huge,new Uri("http://127.0.0.1:1/"),new Reporter(),CancellationToken.None).GetAwaiter().GetResult();
+                throw new Exception("missing disk preflight");
+            }catch(IOException ex){Require(ex.Message.Contains("空间不足"),"storage error before network I/O");}
+            Require(!File.Exists(Path.Combine(dir.FullName,"huge.12345678.partial")),"no partial created");
+        }finally{dir.Delete(true);}
+        var latency=new RecentLatency();
+        for(int i=1;i<=21;i++)latency.Add(i);
+        Require(latency.Text.Contains("20 步") && latency.Text.Contains("12 ms") && latency.Text.Contains("20 ms"),"rolling mean and P95");
+        latency.Clear();Require(latency.Text=="","no stale latency");
+        var health=Storage.Json.Deserialize<Dictionary<string,object>>("{\"offload\":{\"streaming\":false,\"wddm_spill_risk\":true}}");
+        Require(MachineDiagnostics.EngineWarning(health).Contains("换页"),"engine reports paging risk");
+        health=Storage.Json.Deserialize<Dictionary<string,object>>("{\"offload\":{\"streaming\":true,\"wddm_spill_risk\":false}}");
+        Require(MachineDiagnostics.EngineWarning(health).Contains("卸载"),"engine reports offload");
+        health=Storage.Json.Deserialize<Dictionary<string,object>>("{\"offload\":{\"streaming\":\"false\"}}");
+        Require(MachineDiagnostics.EngineWarning(health)=="" && MachineDiagnostics.EngineWarning(null)=="","unsupported engine has no warning");
     }
     [STAThread] public static int Main(string[] a) {
         AppContext.SetSwitch("Switch.System.Windows.Media.ShouldRenderEvenWhenNoDisplayDevicesAreAvailable",true);
@@ -29,6 +78,21 @@ internal static class Checks {
         try{
             ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
             switch(a[0]){
+            case "frame-samples":CheckPresentSamples();break;
+            case "game-fps":
+                using(var counter=new GameFrames(Int32.Parse(a[1]))){
+                    var timer=Stopwatch.StartNew();double ms=0;bool failed=false;
+                    while(ms<=0 && !failed && timer.Elapsed.TotalSeconds<12){Thread.Sleep(100);ms=counter.Read(out failed);}
+                    Require(ms>0,"no game presentation sample");
+                    Console.WriteLine("Game FPS {0:0.0}, frame interval {1:0.0} ms",1000/ms,ms);
+                }
+                Thread.Sleep(3000);break;
+            case "diagnostics":
+                CheckDiagnostics();break;
+            case "probe-machine":
+                var machine=MachineDiagnostics.Read(a[1],a[2]);
+                Console.WriteLine(machine.Summary+"\n"+machine.Details);
+                Console.WriteLine(GpuDevice.Read().MemoryText);break;
             case "official":
                 var r=Release.Official();var selected=r.files.First(item=>item.name=="config.json");
                 var progress=new Reporter();
@@ -202,6 +266,14 @@ internal static class Checks {
                 using(var file=File.Create(Path.Combine(dir,page+"-"+(int)size.Width+".png")))encoder.Save(file);
             }
         }
+        var receive=typeof(Launcher).GetMethod("WorkerEvent",BindingFlags.NonPublic|BindingFlags.Instance);
+        receive.Invoke(owner,new object[]{"{\"event\":\"applied\",\"version\":2,\"goal\":\"test\"}"});
+        foreach(int version in new[]{2,1}){
+            var message=new { @event="result",version=version,thought="",action="W",ms=version==2?125:999 };
+            receive.Invoke(owner,new object[]{Storage.Json.Serialize(message)});
+        }
+        var latency=(TextBlock)w.FindName("LiveLatency");
+        Require(latency.Text.Contains("1 步") && latency.Text.Contains("125 ms") && !latency.Text.Contains("999"),"accepted result updates UI, old goal excluded");
         host.Dispose();GC.KeepAlive(owner);
     }
 }
