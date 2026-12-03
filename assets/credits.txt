@@ -15,3 +15,6 @@ https://huggingface.co/LumineResearch/Lumine2/tree/64536d015fde3c5b519b05b314ada
 悬浮输入的单字读音取自 Unicode 17.0 Unihan 数据，词组由本项目整理。
 https://www.unicode.org/Public/17.0.0/ucd/Unihan.zip
 
+
+游戏呈现数据由 Intel PresentMon 2.3.1 采集（MIT 许可）。
+https://github.com/GameTechDev/PresentMon/releases/tag/v2.3.1
