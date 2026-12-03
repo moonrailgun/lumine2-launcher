@@ -65,6 +65,18 @@ try {
     $vp = [Windows.Automation.ValuePattern]::Pattern
     (Await-Control 'RuntimePath').GetCurrentPattern($vp).SetValue((Join-Path $data 'engine'))
     (Await-Control 'ModelPath').GetCurrentPattern($vp).SetValue((Join-Path $data 'models'))
+    (Await-Control 'RecheckMachine').GetCurrentPattern($invoke).Invoke()
+    $details=(Await-Control 'MachineDetails').GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $details.Expand()
+    $until=[DateTime]::UtcNow.AddSeconds(10)
+    do {
+        $reading=Find-Control 'MachineReadings'
+        $current=if($reading){$reading.Current.Name}else{''}
+        if($current.Contains((Join-Path $data 'models')) -and $current.Contains((Join-Path $data 'engine'))) { break }
+        Start-Sleep -Milliseconds 100
+    } while([DateTime]::UtcNow -lt $until)
+    if(!$current.Contains((Join-Path $data 'models')) -or !$current.Contains((Join-Path $data 'engine'))) { throw 'Preflight did not check both selected folders' }
+    $details.Collapse()
     Open-Page 'NavConsole' 'GoalInput'
     (Await-Control 'LoadModel').GetCurrentPattern($invoke).Invoke()
     [void](Await-Control 'RuntimePath')

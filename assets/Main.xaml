@@ -307,6 +307,11 @@
         <TextBlock x:Name="LiveThought" Foreground="#4C4638" FontSize="13.5" Text="模型思考会在这里和悬浮层中显示。" Margin="0,9,0,0"
          MaxHeight="66" TextTrimming="CharacterEllipsis" LineHeight="21" LineStackingStrategy="BlockLineHeight"/>
         <TextBlock x:Name="LiveAction" Foreground="#8A6512" Margin="0,9,0,0" FontSize="12" MaxHeight="34" TextTrimming="CharacterEllipsis"/>
+        <StackPanel x:Name="PerformancePanel" Margin="0,10,0,0" Visibility="Collapsed">
+         <TextBlock x:Name="LiveMemory" Style="{StaticResource Note}" TextWrapping="Wrap"/>
+         <TextBlock x:Name="LiveLatency" Style="{StaticResource Note}" TextWrapping="Wrap" ToolTip="最近最多 20 步的推理请求耗时。P95 表示 95% 的样本耗时不超过此值。"/>
+         <TextBlock x:Name="LiveMemoryWarning" FontSize="13" Foreground="#875213" TextWrapping="Wrap"/>
+        </StackPanel>
        </StackPanel>
        <Grid Margin="1,26,0,0">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -329,6 +334,14 @@
      </Border>
 
      <StackPanel Margin="40,32,40,34">
+      <Grid Margin="0,0,0,22">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <Expander x:Name="MachineDetails" VerticalAlignment="Center">
+        <Expander.Header><TextBlock x:Name="MachineState" FontWeight="SemiBold" Foreground="{StaticResource Navy}" Text="环境自检" TextWrapping="Wrap"/></Expander.Header>
+        <TextBlock x:Name="MachineReadings" Margin="19,6,8,0" Style="{StaticResource Note}" TextWrapping="Wrap"/>
+       </Expander>
+       <Button x:Name="RecheckMachine" Grid.Column="1" Style="{StaticResource Quiet}" Content="重新检测" VerticalAlignment="Top" Padding="8,0"/>
+      </Grid>
       <StackPanel>
        <TextBlock FontSize="19" FontWeight="Bold" Foreground="{StaticResource Navy}" Text="Windows 推理环境"/>
        <TextBlock Style="{StaticResource Note}" Margin="0,6,0,12" Text="Lumine2 项目根目录，包含 server 和 client。"/>

@@ -33,6 +33,10 @@ internal sealed class Launcher {
     readonly Hud hud;
     readonly Telemetry telemetry;
     readonly Updates updates;
+    readonly DispatcherTimer performanceTimer=new DispatcherTimer {Interval=TimeSpan.FromSeconds(5)};
+    readonly RecentLatency latency=new RecentLatency();
+    int machineRevision;
+    bool checkingMachine,readingPerformance,engineReportsOffload;
     CancellationTokenSource updateCheck;
     AvailableUpdate pendingUpdate;
     bool servicesStarted,restartForUpdate,sessionStarted;
@@ -95,7 +99,7 @@ internal sealed class Launcher {
         });
         main.ContentRendered+=delegate{
             if(servicesStarted)return;
-            servicesStarted=true;telemetry.Screen(activePage);CheckUpdate(false);
+            servicesStarted=true;telemetry.Screen(activePage);CheckUpdate(false);CheckMachine();
         };
         main.Activated+=delegate{if(servicesStarted)telemetry.Screen(activePage);};
         Get<Grid>("PageHost").SizeChanged+=delegate(object sender,SizeChangedEventArgs e){ArrangeConsole(e.NewSize.Width);};
@@ -124,6 +128,8 @@ internal sealed class Launcher {
             credits.ShowDialog();
         });
         Click("SetupRuntime",Install);Click("DownloadModel",Download);
+        Click("RecheckMachine",delegate{Sync(false);CheckMachine();});
+        performanceTimer.Tick+=delegate{ReadPerformance();};
         Click("CancelDownload",delegate{if(transfer!=null)transfer.Cancel();});
         Click("LoadModel",Load);Click("UnloadModel",Unload);
         Click("RunGame",Run);Click("StopGame",StopRun);
@@ -137,7 +143,7 @@ internal sealed class Launcher {
             hwnd=new WindowInteropHelper(main).Handle;Desktop.Decorate(hwnd);
             HwndSource.FromHwnd(hwnd).AddHook(Messages);
         };
-        main.StateChanged+=delegate{if(main.WindowState==WindowState.Minimized)telemetry.Flush();};
+        main.StateChanged+=delegate{if(main.WindowState==WindowState.Minimized)telemetry.Flush();else if(ready)ReadPerformance();};
         main.Closing+=delegate(object sender,System.ComponentModel.CancelEventArgs e){
             if(pendingUpdate!=null){
                 try{Updates.Handoff(pendingUpdate,restartForUpdate);}
@@ -146,6 +152,7 @@ internal sealed class Launcher {
                 }
             }
             closing=true;
+            performanceTimer.Stop();
             if(updateCheck!=null)updateCheck.Cancel();
             if(transfer!=null)transfer.Cancel();
             if(worker!=null)worker.Send(new {cmd="stop"});
@@ -175,6 +182,55 @@ internal sealed class Launcher {
         foreach(var n in new[]{"Console","Library","History"}){
             Get<FrameworkElement>(n+"Page").Visibility=n==page?Visibility.Visible:Visibility.Collapsed;
             Btn("Nav"+n).Tag=n==page?"active":null;
+        }
+        if(page=="Console" && ready)ReadPerformance();
+    }
+    async void CheckMachine() {
+        machineRevision++;
+        if(checkingMachine || closing)return;
+        checkingMachine=true;
+        try {
+            int revision;
+            do {
+                revision=machineRevision;
+                string model=settings.model,runtime=settings.runtime;
+                Text("MachineState","正在检查设备和目录…");
+                MachineDiagnostics report;
+                try{report=await Task.Run(()=>MachineDiagnostics.Read(model,runtime));}
+                catch(Exception ex){report=new MachineDiagnostics {Summary="无法完成环境自检",Details="请检查目录后重新检测。"+ex.Message,NeedsAttention=true};}
+                if(closing)return;
+                if(revision==machineRevision){
+                    Text("MachineState","环境自检 · "+report.Summary);Text("MachineReadings",report.Details);
+                    if(report.NeedsAttention)Get<Expander>("MachineDetails").IsExpanded=true;
+                }
+            }while(revision!=machineRevision);
+        }finally{checkingMachine=false;}
+    }
+    async void ReadPerformance() {
+        bool visible=activePage=="Console" && main.WindowState!=WindowState.Minimized;
+        if(readingPerformance || closing || !ready || unloading || (!visible && worker==null))return;
+        var owner=server;
+        int samplePort=port;
+        bool withHealth=engineReportsOffload;
+        readingPerformance=true;
+        try {
+            string memory=(await Task.Run(()=>GpuDevice.Read())).MemoryText;
+            if(closing || !ready || unloading || owner!=server)return;
+            Text("LiveMemory",memory);
+            if(withHealth){
+                Dictionary<string,object> health=null;
+                try{health=await ReadHealth(samplePort);}
+                catch(HttpRequestException){}catch(TaskCanceledException){}catch(ArgumentException){}catch(InvalidOperationException){}
+                if(!closing && ready && !unloading && owner==server)Text("LiveMemoryWarning",MachineDiagnostics.EngineWarning(health));
+            }
+        }finally{readingPerformance=false;}
+    }
+    async Task<Dictionary<string,object>> ReadHealth(int servicePort) {
+        using(var request=new HttpRequestMessage(HttpMethod.Get,"http://127.0.0.1:"+servicePort+"/health"))
+        using(var call=new ApiCall(telemetry,"/health",CancellationToken.None))
+        using(var response=await call.Get(local,request,HttpCompletionOption.ResponseContentRead)){
+            response.EnsureSuccessStatusCode();
+            return Storage.Json.Deserialize<Dictionary<string,object>>(await response.Content.ReadAsStringAsync());
         }
     }
     async void CheckUpdate(bool manual){
@@ -219,10 +275,13 @@ internal sealed class Launcher {
         if(String.IsNullOrWhiteSpace(input))throw new InvalidOperationException("请填写运行环境和模型的目录。");
         return Path.GetFullPath(Path.IsPathRooted(input.Trim())?input.Trim():Path.Combine(Storage.Base,input.Trim()));
     }
-    void Sync() {
-        settings.runtime=Full(Box("RuntimePath").Text);settings.model=Full(Box("ModelPath").Text);
+    void Sync(bool inspectChanges=true) {
+        string runtime=Full(Box("RuntimePath").Text),model=Full(Box("ModelPath").Text);
+        bool changed=settings.runtime!=runtime || settings.model!=model;
+        settings.runtime=runtime;settings.model=model;
         if(worker==null && !String.IsNullOrWhiteSpace(Box("GoalInput").Text))settings.goal=Box("GoalInput").Text.Trim();
         settings.Save();
+        if(changed && inspectChanges)CheckMachine();
     }
     void RefreshWindows(){RefreshWindows(false);}
     void RefreshWindows(bool preferPreset) {
@@ -262,7 +321,7 @@ internal sealed class Launcher {
             Text("DownloadStatus","全部模型文件已通过 SHA-256 校验");Get<ProgressBar>("TransferProgress").Value=100;Trace("模型校验完成");
         } catch(OperationCanceledException){Text("DownloadStatus","下载已暂停，再次下载会继续。");}
         catch(Exception ex){Fail(ex.Message);}
-        finally{if(transfer!=null)transfer.Dispose();transfer=null;if(!closing)Refresh();}
+        finally{if(transfer!=null)transfer.Dispose();transfer=null;if(!closing){Refresh();CheckMachine();}}
     }
     async void Install() {
         if(installer!=null||server!=null||transfer!=null)return;
@@ -276,7 +335,7 @@ internal sealed class Launcher {
             if(!closing){if(code==0 && Storage.RuntimeReady(settings.runtime)){Text("DownloadStatus","运行环境已就绪");Trace("推理和截图组件安装完成");}
                          else {Trace("环境安装失败，退出码 "+code);Status("安装未完成，详见会话记录");}}
         } catch(Exception ex){Fail(ex.Message);}
-        finally{if(installer!=null)installer.Dispose();installer=null;if(!closing)Refresh();}
+        finally{if(installer!=null)installer.Dispose();installer=null;if(!closing){Refresh();CheckMachine();}}
     }
     static string Tail(string s){return s.Length>280?s.Substring(0,280)+"…":s;}
     static int FreePort(){var l=new TcpListener(IPAddress.Loopback,0);l.Start();try{return ((IPEndPoint)l.LocalEndpoint).Port;}finally{l.Stop();}}
@@ -307,17 +366,16 @@ internal sealed class Launcher {
             var deadline=DateTime.UtcNow.AddMinutes(15);
             while(!closing && server==owned && !owned.Completion.IsCompleted && DateTime.UtcNow<deadline) {
                 try {
-                    Dictionary<string,object> obj;
-                    using(var request=new HttpRequestMessage(HttpMethod.Get,"http://127.0.0.1:"+port+"/health"))
-                    using(var call=new ApiCall(telemetry,"/health",CancellationToken.None))
-                    using(var response=await call.Get(local,request,HttpCompletionOption.ResponseContentRead)){
-                        response.EnsureSuccessStatusCode();
-                        obj=Storage.Json.Deserialize<Dictionary<string,object>>(await response.Content.ReadAsStringAsync());
-                    }
+                    var obj=await ReadHealth(port);
                     if(obj.ContainsKey("status") && Convert.ToString(obj["status"])=="ok" && obj.ContainsKey("reasoning")){
                         if(server!=owned||closing)return;
                         if(unloading)break;
-                        ready=true;telemetry.Event(Usage.ModelLoaded);Status("模型已就绪");Trace("推理服务就绪 · 本机端口 "+port);Refresh();break;
+                        ready=true;telemetry.Event(Usage.ModelLoaded);Status("模型已就绪");Trace("推理服务就绪 · 本机端口 "+port);
+                        engineReportsOffload=obj.ContainsKey("offload");
+                        latency.Clear();Text("LiveLatency","");
+                        Text("LiveMemory","正在读取显存…");Text("LiveMemoryWarning",MachineDiagnostics.EngineWarning(obj));
+                        Get<StackPanel>("PerformancePanel").Visibility=Visibility.Visible;
+                        performanceTimer.Start();ReadPerformance();Refresh();break;
                     }
                 }catch(HttpRequestException){}catch(TaskCanceledException){}
                 await Task.Delay(550);
@@ -331,7 +389,13 @@ internal sealed class Launcher {
                 Refresh();
             }
         }catch(Exception ex){if(!closing && (server==owned||owned==null)){server=null;ready=false;Fail(ex.Message);Refresh();}}
-        finally{if(owned!=null)owned.Dispose();}
+        finally{
+            if(server==null || server==owned){
+                performanceTimer.Stop();engineReportsOffload=false;
+                Get<StackPanel>("PerformancePanel").Visibility=Visibility.Collapsed;
+            }
+            if(owned!=null)owned.Dispose();
+        }
     }
     void ServerLine(string s){
         bool error=s.Contains("Traceback") || s.Contains("Error") || s.Contains("Exception");
@@ -372,6 +436,7 @@ internal sealed class Launcher {
             if(!Desktop.RegisterHotKey(hwnd,2,0x4002,0x7b))throw new InvalidOperationException("Ctrl+F12 已被其他程序占用，请先释放停止快捷键。");
             if(!Desktop.RegisterHotKey(hwnd,1,0x4003,0x20))throw new InvalidOperationException("Ctrl+Alt+Space 已被其他程序占用，请先释放聊天快捷键。");
             lastVersion=0;desiredVersion=1;workerTail="";stopPending=false;haveFrame=false;
+            latency.Clear();Text("LiveLatency","");
             var a="-u -X utf8 "+Child.Quote(Storage.Tool("session.py"))+" --hwnd "+target.Handle.ToInt64()+" --pid "+target.Pid+" --port "+port;
             child=new Child(Storage.ClientPython(settings.runtime),a,Path.Combine(settings.runtime,"client"),
                 s=>Ui(delegate{if(worker==child)WorkerEvent(s);}),s=>Ui(delegate{if(worker==child)workerTail=Tail(s);}),
@@ -436,6 +501,7 @@ internal sealed class Launcher {
             haveFrame=true;Btn("PreviewFrame").IsEnabled=!stopPending;
             string thought=Convert.ToString(m["thought"]),action=Convert.ToString(m["action"]);
             int ms=Convert.ToInt32(m["ms"]);hud.Result(thought,action,ms);
+            latency.Add(ms);Text("LiveLatency",latency.Text);
             if(!String.IsNullOrWhiteSpace(thought)){Text("LiveThought",thought);Trace("模型 · "+thought);}
             Text("LiveAction",action+"   ·   "+ms+" ms");
         }

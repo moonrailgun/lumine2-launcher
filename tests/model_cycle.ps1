@@ -53,6 +53,8 @@ try {
         if ($state -match 'Error|Exception|已退出|超时') { throw $state }
         (Find-Control 'RunGame').Current.IsEnabled
     } 910 'real model readiness'
+    Wait-Until { (Find-Control 'LiveMemory').Current.Name -match '可用显存.+GiB' } 10 'live GPU memory reading'
+    Write-Output ('PASS live GPU memory: ' + (Find-Control 'LiveMemory').Current.Name)
     Click-Control 'NavHistory'
     $items = (Find-Control 'TraceList').FindAll('Children',[System.Windows.Automation.Condition]::TrueCondition)
     $line = $items | ForEach-Object { $_.Current.Name } | Where-Object { $_ -match '本机端口 (\d+)' } | Select-Object -First 1
@@ -90,6 +92,7 @@ try {
         Click-Control 'RunGame'
         Wait-Until { $previewControl.Current.IsEnabled } 45 'first real GPU reply to the captured practice window'
         $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern).SetWindowVisualState('Normal')
+        Wait-Until { (Find-Control 'LiveLatency').Current.Name -match 'P95.+ms' } 8 'rolling latency in the console'
         $previewControl.GetCurrentPattern($invoke).Invoke()
         $viewCondition=[Windows.Automation.PropertyCondition]::new($element::AutomationIdProperty,'PreviewWindow')
         Wait-Until {
