@@ -35,6 +35,9 @@
 
 ## 复查入口
 
+- 环境自检和运行指标已在 Windows x64、RTX 4090 24 GiB 上复查。已有完整权重时显示待下载 0 GiB，变更目录后自检会更新模型盘和运行环境盘。模型加载后从控制台读到可用显存 5.4 / 24.0 GiB。固定画面推理、修改目标、卸载和端口释放均通过。
+- 验证程序的 `diagnostics` 模式覆盖部分下载、异常分片、空间不足、最近 20 步延迟，以及兼容引擎返回的权重卸载与换页风险字段。当前固定引擎未上报这两个风险字段，异常提示使用模拟响应验证。
+
 - `build.ps1 -TestHarness` 构建验证程序。模式 `render`、`pinyin`、`hud-window`、`child-job` 分别检查布局、输入法、原生窗口和子进程。
 - `tests/release_smoke.ps1` 通过 Windows UI Automation 验证单文件首次使用。
 - `tests/transfers.py` 和 `tests/session_guards.py` 分别检查下载中断和客户端运行边界。
