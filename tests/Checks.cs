@@ -319,14 +319,14 @@ internal static class Checks {
         host.RootVisual=container;
         Directory.CreateDirectory(dir);
         foreach(var size in new[]{new Size(1064,650),new Size(924,580),new Size(900,580),new Size(834,550)}) {
-            foreach(var page in new[]{"Console","Library","History"}){
+            foreach(var page in new[]{"Console","Library","History","Settings"}){
                 ((Button)w.FindName("Nav"+page)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 container.Measure(size);container.Arrange(new Rect(size));container.UpdateLayout();
                 container.Dispatcher.Invoke(new Action(delegate{}),System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                 var menu=(FrameworkElement)w.FindName("Sidebar");
                 var pageHost=(Grid)w.FindName("PageHost");
                 Require(menu.TranslatePoint(new Point(),container).X==0 && pageHost.TranslatePoint(new Point(),container).X>=menu.ActualWidth,"sidebar and page must occupy separate columns");
-                foreach(var entry in new[]{"Console","Library","History"}){
+                foreach(var entry in new[]{"Console","Library","History","Settings"}){
                     var nav=(Button)w.FindName("Nav"+entry);
                     Require((String)nav.Tag==(entry==page?"active":null),"wrong active menu");
                     Require(((FrameworkElement)w.FindName(entry+"Page")).Visibility==(entry==page?Visibility.Visible:Visibility.Collapsed),"wrong active page");

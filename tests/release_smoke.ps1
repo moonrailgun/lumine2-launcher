@@ -82,6 +82,7 @@ try {
     [void](Await-Control 'RuntimePath')
     if ($CheckTrackingChoice) {
         # Give the last foreground screen view its normal batch window before opting out.
+        Open-Page 'NavSettings' 'UsageStatistics'
         Start-Sleep -Milliseconds 700
         $toggle=(Await-Control 'UsageStatistics').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
         if ($toggle.Current.ToggleState -ne 'On') { throw 'Expected configured telemetry to be selectable' }
@@ -96,6 +97,7 @@ try {
     Open-Page 'NavLibrary' 'RuntimePath'
     $runtime=(Await-Control 'RuntimePath').GetCurrentPattern($vp).Current.Value
     if ($runtime.Contains('|')) { throw 'Malformed stored path was not recovered' }
+    if ($CheckTrackingChoice) { Open-Page 'NavSettings' 'UsageStatistics' }
     if ($CheckTrackingChoice -and (Await-Control 'UsageStatistics').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'Off') {
         throw 'Tracking choice did not survive restart'
     }

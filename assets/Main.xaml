@@ -224,6 +224,7 @@
      <Button x:Name="NavConsole" Content="控制台" Style="{StaticResource Nav}" CommandParameter="M2,3 H9 V10 H2 Z M13,3 H20 V10 H13 Z M2,14 H9 V21 H2 Z M13,14 H20 V21 H13 Z"/>
      <Button x:Name="NavLibrary" Content="模型与环境" Style="{StaticResource Nav}" CommandParameter="M2,7 L11,2 L20,7 L11,12 Z M2,12 L11,17 L20,12 M2,17 L11,22 L20,17"/>
      <Button x:Name="NavHistory" Content="会话记录" Style="{StaticResource Nav}" CommandParameter="M3,10 A9,9 0 1 1 4,16 M3,5 V10 H8 M12,6 V12 L16,14"/>
+     <Button x:Name="NavSettings" Content="设置" Style="{StaticResource Nav}" CommandParameter="M3,6 H10 M14,6 H21 M10,3 V9 M3,17 H15 M19,17 H21 M15,14 V20"/>
     </StackPanel>
     <StackPanel Grid.Row="2">
      <Button x:Name="UpdateButton" Style="{StaticResource Quiet}" HorizontalAlignment="Left" FontSize="12" Padding="0,3" Content="检查更新"/>
@@ -378,12 +379,20 @@
        <CheckBox x:Name="HudFrameTime" Content="帧耗时" Margin="0,2,18,3" ToolTip="最近两秒内每帧的平均呈现间隔"/>
        <CheckBox x:Name="HudInference" Content="推理耗时" Margin="0,2,0,3" ToolTip="最近一次模型推理所用的毫秒数"/>
       </WrapPanel>
-      <CheckBox x:Name="UsageStatistics" Margin="0,22,0,0" HorizontalAlignment="Left" FontSize="12" Foreground="{StaticResource Muted}"
-       Content="发送应用使用统计" ToolTip="向 Tianji 发送版本、页面访问、模型与会话事件、请求耗时及异常类型。"/>
      </StackPanel>
     </StackPanel>
    </ScrollViewer>
 
+   <ScrollViewer x:Name="SettingsPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel>
+     <Border Background="#1B2461" Padding="40,30"><TextBlock Style="{StaticResource PageTitle}" Foreground="{StaticResource Cream}" Text="设置"/></Border>
+     <StackPanel Margin="40,28">
+      <TextBlock Style="{StaticResource Section}" Text="隐私" Margin="0,30,0,12"/>
+      <CheckBox x:Name="UsageStatistics" HorizontalAlignment="Left" Content="发送应用使用统计"
+       ToolTip="向 Tianji 发送版本、页面访问、模型与会话事件、请求耗时及异常类型。"/>
+     </StackPanel>
+    </StackPanel>
+   </ScrollViewer>
    <Grid x:Name="HistoryPage" Visibility="Collapsed">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
     <Border Background="#1B2461" Padding="40,30,40,30">

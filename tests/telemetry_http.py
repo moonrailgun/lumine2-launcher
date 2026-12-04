@@ -52,7 +52,7 @@ with http.server.ThreadingHTTPServer(("127.0.0.1",0), Receiver) as server:
                 subprocess.run(["powershell","-NoProfile","-File",str(root/"tests/release_smoke.ps1"),
                                 "-LauncherPath",str(exe),"-CheckTrackingChoice"],check=True,timeout=90)
                 screens=[e["payload"]["screen"] for e in events if "screen" in e["payload"]]
-                assert screens==["/console","/history","/library","/credits","/library","/console","/library"],screens
+                assert screens==["/console","/history","/library","/credits","/library","/console","/library","/settings"],screens
                 assert sum(e["type"]=="identify" for e in events)==1
                 assert all(set(e["payload"])<={"application","os","name","screen","data"} for e in events)
                 print("PASS configured WPF build sends three screen views and honors opt-out after restart")

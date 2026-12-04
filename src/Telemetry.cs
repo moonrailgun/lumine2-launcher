@@ -57,7 +57,7 @@ internal sealed class Telemetry {
         }
     }
     public void Screen(string page){
-        if(page!="Console" && page!="Library" && page!="History" && page!="Credits" && page!="Preview")return;
+        if(page!="Console" && page!="Library" && page!="History" && page!="Settings" && page!="Credits" && page!="Preview")return;
         string route="/"+page.ToLowerInvariant();
         lock(gate){
             if(!started || screen==route)return;

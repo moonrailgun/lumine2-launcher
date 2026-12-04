@@ -130,6 +130,7 @@ internal sealed class Launcher {
         combo.SelectionChanged+=delegate {if(worker!=null)return;settings.preset=((Preset)combo.SelectedItem).Id;RefreshWindows(true);UpdatePrompt();};
         foreach(var id in new[]{"RuntimePath","ModelPath"})Box(id).LostKeyboardFocus+=delegate{if(server==null && transfer==null && installer==null){try{Sync();Refresh();}catch(Exception ex){Fail(ex.Message);}}};
         Click("NavConsole",delegate{Nav("Console");});Click("NavLibrary",delegate{Nav("Library");});Click("NavHistory",delegate{Nav("History");});
+        Click("NavSettings",delegate{Nav("Settings");});
         Click("PickRuntime",delegate{Pick("RuntimePath");});Click("PickModel",delegate{Pick("ModelPath");});
         Click("Credits",delegate{
             string notice=String.Join("\n\n",new[]{Storage.ReadResource("credits.txt"),Storage.ReadResource("Lumine-Apache-2.0.txt"),Storage.ReadResource("PresentMon-LICENSE.txt")});
@@ -191,7 +192,7 @@ internal sealed class Launcher {
     void Nav(string page){
         if(servicesStarted && activePage!=page)telemetry.Screen(page);
         activePage=page;
-        foreach(var n in new[]{"Console","Library","History"}){
+        foreach(var n in new[]{"Console","Library","History","Settings"}){
             Get<FrameworkElement>(n+"Page").Visibility=n==page?Visibility.Visible:Visibility.Collapsed;
             Btn("Nav"+n).Tag=n==page?"active":null;
         }
