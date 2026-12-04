@@ -13,15 +13,24 @@ internal sealed partial class Launcher {
     readonly Stopwatch recordingClock=new Stopwatch();
     readonly DispatcherTimer recordingTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(450)};
 
+    sealed class RecordingQuality {
+        public int Mbps {get;private set;}
+        public RecordingQuality(int mbps){Mbps=mbps;}
+        public override string ToString(){return Mbps==0?"OBS · CQP 23":"固定 "+Mbps+" Mbps";}
+    }
+
     void ConfigureRecording(){
         var auto=Get<CheckBox>("AutoRecord");
         var bitrate=Get<ComboBox>("RecordingBitrate");var fps=Get<ComboBox>("RecordingFps");
         auto.IsChecked=settings.autoRecord;
-        bitrate.ItemsSource=new[]{8,16,24,40};bitrate.SelectedItem=settings.recordingMbps;
+        bitrate.SelectedValuePath="Mbps";
+        bitrate.ItemsSource=Array.ConvertAll(new[]{0,8,16,24,40},mbps=>new RecordingQuality(mbps));
+        bitrate.SelectedValue=settings.recordingMbps;
         fps.ItemsSource=new[]{30,60};fps.SelectedItem=settings.recordingFps;
         Action save=delegate{
             settings.autoRecord=auto.IsChecked==true;
-            settings.recordingMbps=(int)bitrate.SelectedItem;settings.recordingFps=(int)fps.SelectedItem;
+            if(bitrate.SelectedValue==null || fps.SelectedItem==null)return;
+            settings.recordingMbps=(int)bitrate.SelectedValue;settings.recordingFps=(int)fps.SelectedItem;
             UpdateRecordingEstimate();try{settings.Save();}catch(Exception ex){Trace(ex.Message);}
         };
         auto.Checked+=delegate{save();};auto.Unchecked+=delegate{save();};
@@ -49,7 +58,9 @@ internal sealed partial class Launcher {
         };
     }
     void UpdateRecordingEstimate(){
-        Text("RecordingEstimate",String.Format("H.264 · 最高 1080p · AAC 192 kbps · 每分钟预计 {0:0} MB", (settings.recordingMbps+.192)*60/8));
+        string size=settings.recordingMbps==0?"恒定量化 · 文件大小随画面复杂度变化":
+            String.Format("每分钟预计 {0:0} MB",(settings.recordingMbps+.192)*60/8);
+        Text("RecordingEstimate","H.264 · 最高 1080p · AAC 192 kbps · "+size);
     }
     void RefreshRecordingControls(){
         var b=Btn("RecordGame");
@@ -74,7 +85,7 @@ internal sealed partial class Launcher {
             recording=owned;recordingTarget=target;sessionRecording=automatic;savingRecording=false;
             hud.SetRecording(true);
             recordingClock.Restart();recordingTimer.Start();Text("RecordingState","正在启动录制");Refresh();
-            Trace("录制 · "+target.Title+" · "+settings.recordingFps+" fps · "+settings.recordingMbps+" Mbps");
+            Trace("录制 · "+target.Title+" · "+settings.recordingFps+" fps · "+(settings.recordingMbps==0?"CQP 23":settings.recordingMbps+" Mbps"));
             string error=await owned.Completion;
             recordingTimer.Stop();owned.Dispose();owned=null;
             if(error!=null)throw new IOException(error);

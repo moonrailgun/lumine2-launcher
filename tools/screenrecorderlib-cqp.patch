@@ -1,0 +1,103 @@
+diff --git a/ScreenRecorderLib/Recorder.cpp b/ScreenRecorderLib/Recorder.cpp
+index 9642a8e..674e162 100644
+--- a/ScreenRecorderLib/Recorder.cpp
++++ b/ScreenRecorderLib/Recorder.cpp
+@@ -31,6 +31,8 @@ void Recorder::SetOptions(RecorderOptions^ options) {
+ 				default:
+ 				case VideoEncoderFormat::H264: {
+ 					encoderOptions = new H264_ENCODER_OPTIONS();
++					auto h264 = dynamic_cast<H264VideoEncoder^>(options->VideoEncoderOptions->Encoder);
++					if (h264 && h264->FixedQP.HasValue) encoderOptions->FixedQP = h264->FixedQP.Value;
+ 					break;
+ 				}
+ 				case VideoEncoderFormat::H265: {
+diff --git a/ScreenRecorderLib/VideoEncoders.h b/ScreenRecorderLib/VideoEncoders.h
+index f3954e2..58371e0 100644
+--- a/ScreenRecorderLib/VideoEncoders.h
++++ b/ScreenRecorderLib/VideoEncoders.h
+@@ -51,6 +51,7 @@ namespace ScreenRecorderLib {
+ 		H264Profile _encoderProfile;
+ 		H264BitrateControlMode _bitrateMode;
+ 	public:
++		property Nullable<UInt32> FixedQP;
+ 		H264VideoEncoder() {
+ 			EncoderProfile = H264Profile::High;
+ 			BitrateMode = H264BitrateControlMode::Quality;
+diff --git a/ScreenRecorderLibNative/CommonTypes.h b/ScreenRecorderLibNative/CommonTypes.h
+index 1d61131..2db7089 100644
+--- a/ScreenRecorderLibNative/CommonTypes.h
++++ b/ScreenRecorderLibNative/CommonTypes.h
+@@ -673,6 +673,7 @@ public:
+ 	void SetVideoFps(UINT32 fps) { m_VideoFps = fps; }
+ 	void SetVideoBitrate(UINT32 bitrate) { m_VideoBitrate = bitrate; }
+ 	void SetVideoQuality(UINT32 quality) { m_VideoQuality = quality; }
++	std::optional<UINT32> FixedQP;
+ 	void SetFixedFramerate(bool value) { m_IsFixedFramerate = value; }
+ 	void SetThrottlingDisabled(bool value) { m_IsThrottlingDisabled = value; }
+ 	void SetFastStartEnabled(bool value) { m_IsMp4FastStartEnabled = value; }
+diff --git a/ScreenRecorderLibNative/OutputManager.cpp b/ScreenRecorderLibNative/OutputManager.cpp
+index 6ec1164..c38ae4d 100644
+--- a/ScreenRecorderLibNative/OutputManager.cpp
++++ b/ScreenRecorderLibNative/OutputManager.cpp
+@@ -1,4 +1,5 @@
+ #include "OutputManager.h"
++#include <icodecapi.h>
+ #include "screengrab.h"
+ #include <ppltasks.h> 
+ #include <concrt.h>
+@@ -7,6 +8,34 @@
+ using namespace std;
+ using namespace concurrency;
+ 
++// The sink writer may silently ignore codec settings passed as IMFAttributes.
++// Configure the actual video encoder before BeginWriting accepts its first frame.
++static HRESULT ConfigureFixedH264QP(IMFSinkWriter *sink, DWORD stream, UINT32 qp) {
++	if (qp > 51) return E_INVALIDARG;
++	CComQIPtr<IMFSinkWriterEx> writer(sink);
++	if (!writer) return E_NOINTERFACE;
++	for (DWORD i = 0; ; ++i) {
++		GUID category;
++		CComPtr<IMFTransform> transform;
++		RETURN_ON_BAD_HR(writer->GetTransformForStream(stream, i, &category, &transform));
++		if (category != MFT_CATEGORY_VIDEO_ENCODER) continue;
++		CComQIPtr<ICodecAPI> codec(transform);
++		if (!codec) return E_NOINTERFACE;
++
++		CComVariant mode((ULONG)eAVEncCommonRateControlMode_Quality);
++		RETURN_ON_BAD_HR(codec->SetValue(&CODECAPI_AVEncCommonRateControlMode, &mode));
++		CComVariant defaultQP(ULONGLONG(qp) * 0x0001000100010001ULL);
++		CComVariant frameTypeQPs(ULONGLONG(qp) * 0x0000000100010001ULL);
++		CComVariant limit((ULONG)qp);
++		HRESULT byDefault = codec->SetValue(&CODECAPI_AVEncVideoEncodeQP, &defaultQP);
++		HRESULT byFrame = codec->SetValue(&CODECAPI_AVEncVideoEncodeFrameTypeQP, &frameTypeQPs);
++		HRESULT minQP = codec->SetValue(&CODECAPI_AVEncVideoMinQP, &limit);
++		HRESULT maxQP = codec->SetValue(&CODECAPI_AVEncVideoMaxQP, &limit);
++		if (SUCCEEDED(byDefault) || SUCCEEDED(byFrame) || (SUCCEEDED(minQP) && SUCCEEDED(maxQP))) return S_OK;
++		return byDefault;
++	}
++}
++
+ OutputManager::OutputManager() :
+ 	m_Device(nullptr),
+ 	m_DeviceContext(nullptr),
+@@ -431,7 +460,9 @@ HRESULT OutputManager::InitializeVideoSinkWriter(
+ 	RETURN_ON_BAD_HR(pAttributes->SetUINT32(CODECAPI_AVEncCommonRateControlMode, GetEncoderOptions()->GetVideoBitrateMode()));
+ 	switch (GetEncoderOptions()->GetVideoBitrateMode()) {
+ 		case eAVEncCommonRateControlMode_Quality:
+-			RETURN_ON_BAD_HR(pAttributes->SetUINT32(CODECAPI_AVEncCommonQuality, GetEncoderOptions()->GetVideoQuality()));
++			if (!GetEncoderOptions()->FixedQP.has_value()) {
++				RETURN_ON_BAD_HR(pAttributes->SetUINT32(CODECAPI_AVEncCommonQuality, GetEncoderOptions()->GetVideoQuality()));
++			}
+ 			break;
+ 		default:
+ 			break;
+@@ -462,6 +493,9 @@ HRESULT OutputManager::InitializeVideoSinkWriter(
+ 		RETURN_ON_BAD_HR(pSinkWriter->SetInputMediaType(audioStreamIndex, pAudioMediaTypeIn, nullptr));
+ 	}
+ 
++	if (GetEncoderOptions()->FixedQP.has_value()) {
++		RETURN_ON_BAD_HR(ConfigureFixedH264QP(pSinkWriter, videoStreamIndex, GetEncoderOptions()->FixedQP.value()));
++	}
+ 	// Tell the sink writer to start accepting data.
+ 	RETURN_ON_BAD_HR(pSinkWriter->BeginWriting());
+ 

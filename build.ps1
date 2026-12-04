@@ -47,7 +47,7 @@ try {
         $gz=[IO.Compression.GZipStream]::new($packed,[IO.Compression.CompressionMode]::Decompress)
         try { $dll=[IO.File]::Create($recorderDll);try {$gz.CopyTo($dll)} finally {$dll.Dispose()} } finally {$gz.Dispose()}
     } finally {$packed.Dispose()}
-    if ((Get-FileHash -LiteralPath $recorderDll).Hash -ne '6DFA784166A1DAD4E83E74D278E7CFEB92E3CC514170A5508E7209A0769BCFD2') {throw 'Recording library checksum mismatch'}
+    if ((Get-FileHash -LiteralPath $recorderDll).Hash -ne 'D660E624125E065C652EF606D3AAE731A2AB4FF09EABAAD040BBEB629AB0DB58') {throw 'Recording library checksum mismatch'}
     $refs += '/reference:'+$recorderDll
     [IO.File]::WriteAllText($versionSource, ('using System.Reflection; [assembly: AssemblyVersion("{0}.0")] [assembly: AssemblyFileVersion("{0}.0")] [assembly: AssemblyInformationalVersion("{0}")]' -f $Version))
     $services=@{ repository=$UpdateRepository; applicationId=$TianjiApplicationId; serverUrl=$TianjiUrl }

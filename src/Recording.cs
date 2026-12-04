@@ -23,7 +23,7 @@ internal static class Recordings {
         AppDomain.CurrentDomain.AssemblyResolve+=(s,e)=>library!=null && e.Name==library.FullName?library:null;
     }
     public static string DirectoryPath {get{return Path.Combine(Storage.Data,"recordings");}}
-    const string Hash="6DFA784166A1DAD4E83E74D278E7CFEB92E3CC514170A5508E7209A0769BCFD2";
+    const string Hash="D660E624125E065C652EF606D3AAE731A2AB4FF09EABAAD040BBEB629AB0DB58";
     static bool Verified(string file){
         if(!File.Exists(file))return false;
         using(var input=File.OpenRead(file))using(var hash=SHA256.Create())
@@ -34,7 +34,7 @@ internal static class Recordings {
         int osBuild;
         if(Int32.TryParse(Convert.ToString(Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion","CurrentBuildNumber",null)),out osBuild) && osBuild<20348)
             throw new NotSupportedException("按游戏进程录音需要 Windows 11 或 Windows 内部版本 20348 及以上。");
-        string folder=Path.Combine(Storage.Data,"tools","ScreenRecorderLib-7.0.1");
+        string folder=Path.Combine(Storage.Data,"tools","ScreenRecorderLib-7.0.1-cqp1");
         Directory.CreateDirectory(folder);
         string dll=Path.Combine(folder,"ScreenRecorderLib.dll");
         if(!Verified(dll)){
@@ -71,8 +71,11 @@ internal sealed class GameRecording : IGameRecording {
         var opt=RecorderOptions.Default;
         opt.OutputOptions.OutputFrameSize=new ScreenSize(Math.Max(2,2*(int)(bounds.Width*scale/2)),Math.Max(2,2*(int)(bounds.Height*scale/2)));
         opt.SourceOptions.RecordingSources.Add(new WindowRecordingSource(window.Handle){IsCursorCaptureEnabled=false,IsBorderRequired=false});
-        opt.VideoEncoderOptions.Encoder=new H264VideoEncoder{BitrateMode=H264BitrateControlMode.CBR,EncoderProfile=H264Profile.High};
-        opt.VideoEncoderOptions.Framerate=fps;opt.VideoEncoderOptions.Bitrate=checked(mbps*1000000);
+        opt.VideoEncoderOptions.Encoder=new H264VideoEncoder{
+            BitrateMode=mbps==0?H264BitrateControlMode.Quality:H264BitrateControlMode.CBR,
+            EncoderProfile=H264Profile.High,FixedQP=mbps==0?(uint?)23:null};
+        opt.VideoEncoderOptions.Framerate=fps;
+        if(mbps>0)opt.VideoEncoderOptions.Bitrate=checked(mbps*1000000);
         opt.VideoEncoderOptions.IsFixedFramerate=true;opt.VideoEncoderOptions.IsHardwareEncodingEnabled=true;
         opt.VideoEncoderOptions.IsFragmentedMp4Enabled=true;opt.VideoEncoderOptions.IsMp4FastStartEnabled=false;
         opt.MouseOptions.IsMousePointerEnabled=false;

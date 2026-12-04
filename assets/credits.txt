@@ -15,5 +15,5 @@ https://huggingface.co/LumineResearch/Lumine2/tree/64536d015fde3c5b519b05b314ada
 游戏呈现数据由 Intel PresentMon 2.3.1 采集（MIT 许可）。
 https://github.com/GameTechDev/PresentMon/releases/tag/v2.3.1
 
-录像组件使用 ScreenRecorderLib 7.0.1（MIT 许可）。
+录像组件使用 ScreenRecorderLib 7.0.1（MIT 许可），内置版本增加 H.264 固定 QP 支持。
 https://github.com/sskodje/ScreenRecorderLib/releases/tag/v7.0.1

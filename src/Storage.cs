@@ -93,9 +93,11 @@ internal class Settings {
     public bool showFrameTime {get;set;}
     public bool showInferenceMs {get;set;}
     public bool autoRecord {get;set;}
+    public int recordingSettingsVersion {get;set;}
     public int recordingMbps {get;set;}
     public int recordingFps {get;set;}
-    public Settings(){showGameFps=true;showFrameTime=true;showInferenceMs=true;recordingMbps=16;recordingFps=60;}
+    // Zero selects constant QP. Positive values are fixed bitrate targets.
+    public Settings(){showGameFps=true;showFrameTime=true;showInferenceMs=true;recordingFps=30;}
     public bool? usageStatistics {get;set;}
     public string runtime {get;set;}
     public string model {get;set;}
@@ -132,8 +134,11 @@ internal class Settings {
             catch (InvalidOperationException) { }
         }
         s=s??new Settings();
-        if(!new[]{8,16,24,40}.Contains(s.recordingMbps))s.recordingMbps=16;
-        if(s.recordingFps!=30 && s.recordingFps!=60)s.recordingFps=60;
+        if(s.recordingSettingsVersion==0 && s.recordingMbps==16 && s.recordingFps==60){
+            s.recordingMbps=0;s.recordingFps=30;
+        }
+        if(!new[]{0,8,16,24,40}.Contains(s.recordingMbps))s.recordingMbps=0;
+        if(s.recordingFps!=30 && s.recordingFps!=60)s.recordingFps=30;
         s.runtime=Resolve(s.runtime)??Find(Path.Combine(Storage.Data,"engine"),new[]{"Lumine2"},Storage.RuntimeReady);
         s.model=Resolve(s.model)??Find(Path.Combine(Storage.Data,"models","Lumine2"),new[]{"models","Lumine2"},Storage.ModelReady);
         s.template=Resolve(s.template);
@@ -144,7 +149,7 @@ internal class Settings {
     public void Save() {
         var obj=new Settings {runtime=Portable(runtime),model=Portable(model),template=Portable(template),preset=preset,goal=goal,usageStatistics=usageStatistics,
             showGameFps=showGameFps,showFrameTime=showFrameTime,showInferenceMs=showInferenceMs,
-            autoRecord=autoRecord,recordingMbps=recordingMbps,recordingFps=recordingFps};
+            autoRecord=autoRecord,recordingSettingsVersion=1,recordingMbps=recordingMbps,recordingFps=recordingFps};
         Storage.AtomicWrite(ConfigFile,Storage.Json.Serialize(obj),new UTF8Encoding(false));
     }
 }
