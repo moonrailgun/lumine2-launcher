@@ -393,6 +393,15 @@ internal static class Checks {
         } finally {hud.Close();other.Close();game.Close();Marshal.FreeHGlobal(packet);}
     }
     static void CheckChild(){
+        var previous=Console.InputEncoding;
+        try {
+            foreach(bool emitBom in new[]{false,true}){
+                Console.InputEncoding=new UTF8Encoding(emitBom);
+                CheckChildPipeAndJob();
+            }
+        } finally {Console.InputEncoding=previous;}
+    }
+    static void CheckChildPipeAndJob(){
         var announced=new TaskCompletionSource<int>();
         using(var child=new Child(Assembly.GetExecutingAssembly().Location,"job-fixture "+Child.Quote("荧 \"test\"\\"),
                 Storage.Base,s=>{int n;if(Int32.TryParse(s,out n))announced.TrySetResult(n);},s=>Console.Error.WriteLine(s))){

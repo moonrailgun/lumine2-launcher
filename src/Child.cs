@@ -96,11 +96,15 @@ internal sealed class Child : IDisposable {
         return j;
     }
     public static int Host() {
-        var input=GetStdHandle(-10);var first=new byte[1];
-        // Console.OpenStandardInput can buffer the initial session JSON behind
-        // the handshake. Read exactly one byte at the OS boundary.
+        var input=GetStdHandle(-10);var handshake=new byte[1];
+        // .NET Framework can prepend the console encoding's BOM to redirected stdin.
+        // Stop at the handshake LF without buffering any of the first JSON message.
         uint read;
-        if(!ReadFile(input,first,1,out read,IntPtr.Zero) || read!=1) return 2;
+        for(int skipped=0;;skipped++){
+            if(!ReadFile(input,handshake,1,out read,IntPtr.Zero) || read!=1)return 2;
+            if(handshake[0]==(byte)'\n')break;
+            if(skipped==4)return 2; // Encoding preambles are at most four bytes.
+        }
         string exe=Environment.GetEnvironmentVariable("L2_EXEC"),args=Environment.GetEnvironmentVariable("L2_ARGS");
         Environment.SetEnvironmentVariable("L2_EXEC",null);Environment.SetEnvironmentVariable("L2_ARGS",null);
         var si=new Startup {cb=Marshal.SizeOf(typeof(Startup)),flags=0x100,input=input,output=GetStdHandle(-11),error=GetStdHandle(-12)};
