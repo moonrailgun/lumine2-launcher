@@ -409,7 +409,9 @@
    <Grid x:Name="HistoryPage" Visibility="Collapsed">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
     <Border Background="#1B2461" Padding="40,30,40,30">
-     <TextBlock Style="{StaticResource PageTitle}" Foreground="{StaticResource Cream}" Text="会话记录"/>
+      <DockPanel><Button x:Name="OpenLogs" DockPanel.Dock="Right" Content="全部日志" Padding="12,0" Height="36"/>
+       <Button x:Name="OpenModelLog" DockPanel.Dock="Right" Content="最近模型输入输出" ToolTip="在文件夹中选中最近一次推理的 model-io.jsonl" Padding="12,0" Margin="0,0,8,0" Height="36"/>
+       <TextBlock Style="{StaticResource PageTitle}" Foreground="{StaticResource Cream}" Text="会话记录"/></DockPanel>
     </Border>
     <Grid Grid.Row="1" Margin="40,26,40,30">
      <TextBlock x:Name="EmptyHistory" Text="会话开始后，可在这里回看目标、模型思考和运行事件。" Foreground="#6C6151"

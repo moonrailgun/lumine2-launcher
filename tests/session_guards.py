@@ -1,5 +1,6 @@
 """Deterministic input-boundary and capture contract checks, no desktop input emitted."""
 import importlib.util
+import json
 from pathlib import Path
 import threading
 import time
@@ -12,6 +13,63 @@ spec=importlib.util.spec_from_file_location("launcher_session",Path(__file__).re
 s=importlib.util.module_from_spec(spec);spec.loader.exec_module(s)
 
 class GuardTests(unittest.TestCase):
+    def test_journal_reconstructs_model_input_and_raw_reply(self):
+        import base64, hashlib, http.server
+        from pathlib import Path
+        raw_image=b"exact captured JPEG bytes"
+        captured=[]
+        class Endpoint(http.server.BaseHTTPRequestHandler):
+            def log_message(self,*args): pass
+            def do_POST(self):
+                captured.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                self.send_response(200);self.end_headers()
+                self.wfile.write(b'{"choices":[{"message":{"content":"raw action"}}]}')
+        with tempfile.TemporaryDirectory() as folder, http.server.ThreadingHTTPServer(("127.0.0.1",0),Endpoint) as endpoint:
+            self.assertTrue(hasattr(s,"SessionJournal"),"model calls must leave a durable session journal")
+            thread=threading.Thread(target=endpoint.serve_forever,daemon=True);thread.start()
+            try:
+                c=s.Controls("test",s.SessionJournal(Path(folder)))
+                with s.SessionClient(f"http://127.0.0.1:{endpoint.server_port}",c) as client:
+                    client.server_reasoning=False
+                    with mock.patch.object(s,"process_frame",return_value=base64.b64encode(raw_image).decode()), mock.patch.object(s,"parse_output",return_value=("",[])):
+                        s.infer(client,"system",None,7,3,c)
+                c.journal.close()
+                records=[json.loads(l) for l in (Path(folder)/"session.jsonl").read_text(encoding="utf-8").splitlines()]
+                req=next(r for r in records if r["event"]=="model_request")
+                res=next(r for r in records if r["event"]=="model_response")
+                lines=(Path(folder)/"model-io.jsonl").read_text(encoding="utf-8").splitlines()
+                self.assertEqual(len(lines),1)
+                exchange=json.loads(lines[0])
+                self.assertEqual((exchange["step"],exchange["version"],exchange["status"]),(7,3,200))
+                self.assertEqual(exchange["input"],req["payload"])
+                self.assertEqual(exchange["output"],res["body"])
+                self.assertEqual((req["step"],res["step"],res["version"]),(7,7,3))
+                item=req["payload"]["messages"][-1]["content"][0]
+                self.assertEqual((Path(folder)/item["image_url"]).read_bytes(),raw_image)
+                self.assertEqual(Path(item["image_url"]).stem,hashlib.sha256(raw_image).hexdigest())
+                item["image_url"]="data:image/jpeg;base64,"+base64.b64encode(raw_image).decode()
+                self.assertEqual(req["payload"],captured[0])
+                self.assertEqual(res["body"]["choices"][0]["message"]["content"],"raw action")
+            finally:
+                endpoint.shutdown()
+
+    def test_model_log_preserves_transport_errors_and_interrupted_requests(self):
+        with tempfile.TemporaryDirectory() as folder:
+            journal=s.SessionJournal(Path(folder))
+            for step in (1,2,3):
+                journal.write("model_request",step=step,version=4,payload={"messages":[{"role":"user","content":str(step)}]})
+            journal.write("request_error",step=2,version=4,detail="connection closed",ms=7)
+            journal.write("model_response",step=1,version=4,status=503,ms=9,body={"error":"busy"})
+            journal.write("operator",command={"cmd":"pause"})
+            journal.close()
+            rows={r["step"]:r for r in map(json.loads,(Path(folder)/"model-io.jsonl").read_text(encoding="utf-8").splitlines())}
+            self.assertEqual(set(rows),{1,2,3})
+            self.assertEqual((rows[1]["output"],rows[1]["status"]),({"error":"busy"},503))
+            self.assertEqual((rows[2]["output"],rows[2]["error"],rows[2]["duration_ms"]),(None,"connection closed",7))
+            self.assertEqual((rows[3]["output"],rows[3]["outcome"]),(None,"interrupted"))
+            for step,row in rows.items():
+                self.assertEqual(row["input"]["messages"][0]["content"],str(step))
+
     def test_running_stage_stays_stable_across_fast_frames_and_reports_a_slow_reply(self):
         controls=s.Controls("test")
         stages=[]; results=[]

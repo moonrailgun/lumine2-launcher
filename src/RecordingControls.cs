@@ -9,6 +9,7 @@ namespace Lumine {
 internal sealed partial class Launcher {
     IGameRecording recording;
     Target recordingTarget;
+    string recordingRelativePath;
     bool savingRecording,sessionRecording,closeAfterRecording;
     readonly Stopwatch recordingClock=new Stopwatch();
     readonly DispatcherTimer recordingTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(450)};
@@ -82,6 +83,8 @@ internal sealed partial class Launcher {
             string stem=DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss")+"_"+Guid.NewGuid().ToString("N").Substring(0,6);
             string file=Path.Combine(Recordings.DirectoryPath,stem+".mp4"),working=Path.ChangeExtension(file,"recording.mp4");
             owned=Recordings.Start(target,settings.recordingFps,settings.recordingMbps,working);
+            recordingRelativePath=Path.Combine("recordings",Path.GetFileName(file));
+            if(worker!=null)worker.Send(new{cmd="recording",file=recordingRelativePath});
             recording=owned;recordingTarget=target;sessionRecording=automatic;savingRecording=false;
             hud.SetRecording(true);
             recordingClock.Restart();recordingTimer.Start();Text("RecordingState","正在启动录制");Refresh();
@@ -94,7 +97,7 @@ internal sealed partial class Launcher {
         }catch(Exception ex){Text("RecordingState","录制失败 · "+ex.Message);Trace("录制失败 · "+ex.Message);}
         finally{
             recordingTimer.Stop();recordingClock.Stop();if(owned!=null)owned.Dispose();
-            recording=null;recordingTarget=null;savingRecording=false;sessionRecording=false;hud.SetRecording(false);Refresh();
+            recording=null;recordingTarget=null;recordingRelativePath=null;savingRecording=false;sessionRecording=false;hud.SetRecording(false);Refresh();
             if(closeAfterRecording){closeAfterRecording=false;main.Close();}
         }
     }

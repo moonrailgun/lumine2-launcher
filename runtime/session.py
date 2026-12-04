@@ -1,6 +1,9 @@
 """Window-scoped Lumine 2 inference worker. UTF-8 JSON lines over anonymous pipes."""
 import argparse
+import base64
 import contextlib
+from datetime import datetime, timezone
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
@@ -41,12 +44,111 @@ class InterruptedBatch(Exception):
     pass
 
 
+def model_exchange(request, reply=None):
+    """A single API exchange. Image URLs are relative to the session folder."""
+    row = dict(step=request["step"], version=request["version"], input=request["payload"],
+               output=None, started_at=request["time"], finished_at=None,
+               status=None, duration_ms=None, outcome="interrupted")
+    if reply is not None:
+        row.update(finished_at=reply["time"], duration_ms=reply.get("ms"))
+        if reply["event"] == "model_response":
+            row.update(output=reply["body"], status=reply["status"],
+                       outcome="completed" if 200 <= reply["status"] < 300 else "http_error")
+        else:
+            row.update(outcome="request_error", error=reply["detail"])
+    return row
+
+
+class SessionJournal:
+    def __init__(self, folder=None):
+        self.folder = folder
+        self.lock = threading.RLock()
+        self.turn = threading.local()
+        self.out = None
+        self.model_out = None
+        self.pending = {}
+
+    def write_exchange(self, request, reply=None):
+        if self.model_out is None:
+            self.model_out = (self.folder / "model-io.jsonl").open("a", encoding="utf-8", buffering=1)
+        row = model_exchange(request, reply)
+        self.model_out.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+    def close(self):
+        with self.lock:
+            try:
+                for request in self.pending.values():
+                    self.write_exchange(request)
+            except OSError as exc:
+                emit("journalError", detail=str(exc))
+            finally:
+                self.pending.clear()
+                self.folder = None
+                for stream in (self.out, self.model_out):
+                    if stream is not None:
+                        with contextlib.suppress(OSError):
+                            stream.close()
+                self.out = self.model_out = None
+
+    def failed(self, exc):
+        with self.lock:
+            if self.folder is not None:
+                self.close()
+                emit("journalError", detail=str(exc))
+
+    def write(self, event, **data):
+        with self.lock:
+            if self.folder is None:
+                return
+            try:
+                if self.out is None:
+                    self.folder.mkdir(parents=True, exist_ok=True)
+                    self.out = (self.folder/"session.jsonl").open("a", encoding="utf-8", buffering=1)
+                row = dict(time=datetime.now(timezone.utc).isoformat(timespec="milliseconds"), event=event, **data)
+                self.out.write(json.dumps(row, ensure_ascii=False, separators=(",",":"))+"\n")
+                if event == "model_request":
+                    self.pending[(row["version"], row["step"])] = row
+                elif event in ("model_response", "request_error"):
+                    request = self.pending.pop((row["version"], row["step"]), None)
+                    if request is not None:
+                        self.write_exchange(request, row)
+            except (OSError, TypeError, ValueError) as exc:
+                self.failed(exc)
+
+    def request(self, encoded, turn):
+        if self.folder is None:
+            return
+        try:
+            payload = json.loads(encoded)
+            for message in payload["messages"]:
+                if not isinstance(message["content"], list):
+                    continue
+                for item in message["content"]:
+                    if item.get("type") != "image_url":
+                        continue
+                    holder = item["image_url"] if isinstance(item["image_url"],dict) else item
+                    key = "url" if holder is not item else "image_url"
+                    image = base64.b64decode(holder[key].split(",",1)[1],validate=True)
+                    relative = "frames/"+hashlib.sha256(image).hexdigest()+".jpg"
+                    target = self.folder/relative
+                    if not target.exists():
+                        target.parent.mkdir(parents=True,exist_ok=True)
+                        temp = target.with_suffix(".tmp")
+                        temp.write_bytes(image)
+                        temp.replace(target)
+                    holder[key] = relative
+            self.write("model_request", **turn, payload=payload)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            self.failed(exc)
+
+
 class SessionClient(ModelClient):
-    """Observe only the launcher's model connection. Never inspect request data."""
+    """Log model exchanges locally and publish separate request timing metrics."""
 
     def __init__(self, url, controls):
         super().__init__(url + "/v1/chat/completions", "Lumine2", timeout=120)
         self.stop = controls.stop
+        self.journal = controls.journal
         self.metrics = queue.Queue(maxsize=256)
         self.metrics_done = threading.Event()
         threading.Thread(target=self._publish_metrics, daemon=True).start()
@@ -71,10 +173,24 @@ class SessionClient(ModelClient):
     def _request(self, method, url, **kwargs):
         start = time.monotonic()
         status = 0
+        log_turn = urlsplit(url).path == "/v1/chat/completions" and self.journal.folder is not None
+        turn = getattr(self.journal.turn,"context",{})
+        if log_turn:
+            self.journal.request(kwargs["data"], turn)
         try:
             response = super()._request(method, url, **kwargs)
             status = response.status_code
+            if log_turn:
+                try:
+                    body = response.json()
+                except ValueError:
+                    body = response.text
+                self.journal.write("model_response", **turn, status=status, ms=round((time.monotonic()-start)*1000), body=body)
             return response
+        except requests.RequestException as exc:
+            if log_turn:
+                self.journal.write("request_error", **turn, detail=str(exc), ms=round((time.monotonic()-start)*1000))
+            raise
         finally:
             if not self.stop.is_set():
                 path = urlsplit(url).path
@@ -90,7 +206,8 @@ class SessionClient(ModelClient):
 
 
 class Controls:
-    def __init__(self, goal):
+    def __init__(self, goal, journal=None):
+        self.journal = journal or SessionJournal()
         self.lock = threading.RLock()
         self.stop = threading.Event()
         self.editing = threading.Event()
@@ -107,6 +224,8 @@ class Controls:
         try:
             for line in sys.stdin:
                 command = json.loads(line)
+                if command.get("cmd") in ("stop","pause","editing","goal","recording"):
+                    self.journal.write("operator", command=command)
                 if command.get("cmd") == "stop":
                     break
                 if command.get("cmd") == "editing":
@@ -141,6 +260,7 @@ class WindowGame(GeneralGameEnv):
         self.pid = pid
         self.controls = controls
         self.batch_version = None
+        self.batch_step = None
         self.scrolling = False
         self.request_frame = threading.Event()
         self.request_frame.set()
@@ -199,6 +319,7 @@ class WindowGame(GeneralGameEnv):
                 self.active_keys.discard(key)
                 raise InterruptedBatch()
         super()._set_key(key, pressed)
+        self.controls.journal.write("key", step=getattr(self,"batch_step",None), key=key, down=pressed)
 
     def _execute_one_step(self, action):
         # Publish a new goal between input slices. Once "accepted" is emitted,
@@ -208,6 +329,7 @@ class WindowGame(GeneralGameEnv):
             try:
                 self._assert_game_focus()
                 super()._execute_one_step(action)
+                self.controls.journal.write("input_slice", step=self.batch_step, mouse=action[0], held=action[1])
             finally:
                 self.scrolling = False
 
@@ -229,11 +351,17 @@ def summarize(actions):
 
 def infer(client, system, obs, index, version, controls):
     started = time.monotonic()
+    controls.journal.turn.context = dict(step=index,version=version)
     jpeg = process_frame(obs)
     content = [{"type": "image_url", "image_url": "data:image/jpeg;base64," + jpeg}]
     reply = client.complete([{"role": "system", "content": system},
                              {"role": "user", "content": content}], observation_index=index)
-    thought, actions = parse_output(reply)
+    try:
+        thought, actions = parse_output(reply)
+    except (ValueError,RuntimeError) as exc:
+        controls.journal.write("parse_error",step=index,version=version,detail=str(exc))
+        raise
+    controls.journal.write("decision",step=index,version=version,thought=thought,actions=actions)
     with controls.lock:
         if controls.version == version:
             controls.last_frame = (index, jpeg)
@@ -279,6 +407,7 @@ def run(args, initial, controls):
 
     with SessionClient(url, controls) as client:
         health = client.health()
+        controls.journal.write("model_ready",health=health)
         mode = "reasoning" if health["reasoning"] else "instant"
         template = session_template(initial, mode)
         client.server_reasoning = health["reasoning"]
@@ -313,6 +442,7 @@ def run(args, initial, controls):
                         had_focus = False
                         # A pre-switch observation can no longer drive input.
                         if future is not None and future.done():
+                            controls.journal.write("discarded",step=seq,reason="paused_or_unfocused")
                             with contextlib.suppress(Exception):
                                 future.result()
                             future = None
@@ -325,6 +455,7 @@ def run(args, initial, controls):
                             break
                         with contextlib.suppress(Exception):
                             future.result()
+                        controls.journal.write("discarded",step=seq,reason="focus_changed")
                         future = None
                     if had_focus is False:
                         stage("正在处理目标画面")
@@ -339,6 +470,7 @@ def run(args, initial, controls):
                                 continue
                             with contextlib.suppress(Exception):
                                 future.result()
+                            controls.journal.write("discarded",step=seq,reason="goal_or_control_changed")
                             future = None
                         reset_when_idle(client, controls)
                         system = build_system_prompt(template, goal, health.get("reasoning_history_rounds"))
@@ -364,6 +496,7 @@ def run(args, initial, controls):
                             continue
                         future = None
                         if result_version != controls.snapshot()[0]:
+                            controls.journal.write("discarded",step=seq,reason="stale_version")
                             continue
                         errors = 0
                         ready_action = actions
@@ -372,6 +505,8 @@ def run(args, initial, controls):
                              step=seq, version=result_version)
                     frame = game.observation()
                     if not game.focused() or current != controls.snapshot()[0]:
+                        if ready_action is not None:
+                            controls.journal.write("discarded",step=seq,reason="focus_or_version_changed")
                         ready_action = None
                         continue
                     seq += 1
@@ -379,6 +514,7 @@ def run(args, initial, controls):
                     future = pool.submit(infer, client, system, frame, seq, current, controls)
                     if ready_action is not None:
                         game.batch_version = current
+                        game.batch_step = seq-1
                         try:
                             def keep_inputs():
                                 if (not future.done() or future.exception() is not None or
@@ -386,7 +522,9 @@ def run(args, initial, controls):
                                     return False
                                 return future.result()[0] == current
                             game.step(ready_action, keep_inputs=keep_inputs)
+                            controls.journal.write("batch_end",step=game.batch_step,status="executed")
                         except InterruptedBatch:
+                            controls.journal.write("batch_end",step=game.batch_step,status="interrupted")
                             had_focus = False
                         finally:
                             ready_action = None
@@ -398,17 +536,24 @@ def main():
         p.add_argument("--" + name, required=True, type=int)
     args = p.parse_args()
     first = json.loads(sys.stdin.readline())
-    controls = Controls(first["goal"])
+    journal = SessionJournal(Path(first["journal"]) if first.get("journal") else None)
+    journal.write("session_start", schema=1, target_pid=args.pid, target_hwnd=args.hwnd,
+                  **{k:v for k,v in first.items() if k!="journal"})
+    controls = Controls(first["goal"],journal)
     threading.Thread(target=controls.read, daemon=True, name="launcher-control").start()
     try:
         run(args, first, controls)
     except (KeyboardInterrupt, EndSession) as exc:
+        journal.write("stopped",detail=str(exc))
         emit("stopped", detail=str(exc))
     except Exception as exc:
+        journal.write("error",detail=str(exc),type=type(exc).__name__)
         emit("error", detail=f"{type(exc).__name__}: {exc}")
         return 1
     finally:
         controls.stop.set()
+        journal.write("session_end")
+        journal.close()
     return 0
 
 

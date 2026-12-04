@@ -47,6 +47,10 @@ internal sealed partial class Launcher {
     Child server,worker,installer;
     int port;
     bool ready,closing,stopPending,unloading;
+    string serverLog,sessionFolder;
+    static string NewLogId(){return DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss")+"_"+Guid.NewGuid().ToString("N").Substring(0,8);}
+    readonly string launcherLog=Path.Combine("logs","launcher",NewLogId()+".jsonl");
+    bool launcherLogFailed;
     CancellationTokenSource transfer;
     IntPtr hwnd;
     string serverTail="",workerTail="";
@@ -72,6 +76,14 @@ internal sealed partial class Launcher {
     void Click(string name,Action action){Btn(name).Click+=delegate{try{action();}catch(Exception ex){Fail(ex.Message);}};}
     void Status(string state){Text("StatusText",state);Text("HeroStatus",state);}
     void Trace(string msg) {
+        if(!launcherLogFailed){
+            try{
+                var path=Path.Combine(Storage.Data,launcherLog);
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                File.AppendAllText(path,Storage.Json.Serialize(new{time=DateTime.UtcNow.ToString("o"),message=msg})+"\n",new System.Text.UTF8Encoding(false));
+            }catch(IOException){launcherLogFailed=true;}catch(UnauthorizedAccessException){launcherLogFailed=true;}
+            if(launcherLogFailed)trace.Items.Insert(0,"启动器日志写入失败，请检查磁盘空间和目录权限。");
+        }
         Get<TextBlock>("EmptyHistory").Visibility=Visibility.Collapsed;
         trace.Items.Insert(0,DateTime.Now.ToString("HH:mm:ss")+"     "+msg);
         while(trace.Items.Count>220)trace.Items.RemoveAt(trace.Items.Count-1);
@@ -131,6 +143,19 @@ internal sealed partial class Launcher {
         foreach(var id in new[]{"RuntimePath","ModelPath"})Box(id).LostKeyboardFocus+=delegate{if(server==null && transfer==null && installer==null){try{Sync();Refresh();}catch(Exception ex){Fail(ex.Message);}}};
         Click("NavConsole",delegate{Nav("Console");});Click("NavLibrary",delegate{Nav("Library");});Click("NavHistory",delegate{Nav("History");});
         Click("NavSettings",delegate{Nav("Settings");});ConfigureRecording();
+        Click("OpenModelLog",delegate{
+            var dir=Path.Combine(Storage.Data,"logs","sessions");
+            var latest=Directory.Exists(dir)?Directory.EnumerateDirectories(dir)
+                .OrderByDescending(p=>p,StringComparer.Ordinal)
+                .Select(p=>new FileInfo(Path.Combine(p,"model-io.jsonl")))
+                .FirstOrDefault(f=>f.Exists && f.Length>0):null;
+            if(latest==null){Trace("暂无模型输入输出。开始运行并完成一轮推理后，再到这里查看。");return;}
+            Process.Start("explorer.exe","/select,"+Child.Quote(latest.FullName));
+        });
+        Click("OpenLogs",delegate{
+            var dir=Path.Combine(Storage.Data,"logs");Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo(dir){UseShellExecute=true});
+        });
         Click("PickRuntime",delegate{Pick("RuntimePath");});Click("PickModel",delegate{Pick("ModelPath");});
         Click("Credits",delegate{
             string notice=String.Join("\n\n",new[]{Storage.ReadResource("credits.txt"),Storage.ReadResource("Lumine-Apache-2.0.txt"),Storage.ReadResource("PresentMon-LICENSE.txt"),Storage.ReadResource("ScreenRecorderLib-LICENSE.txt")});
@@ -383,7 +408,10 @@ internal sealed partial class Launcher {
                     Directory.CreateDirectory(Path.Combine(workingDirectory,item[1]));env[item[0]]=item[1];
                 }
             }
-            string args=(workingDirectory!=serverRoot?"-P ":"")+"-X utf8 -m sash.server --host 127.0.0.1 --port "+port+" --idle-reset-secs 3600 --log-file NUL";
+            serverLog=Path.Combine("logs","server",NewLogId()+".jsonl");
+            string logPath=Path.Combine(Storage.Data,serverLog);
+            Directory.CreateDirectory(Path.GetDirectoryName(logPath));
+            string args=(workingDirectory!=serverRoot?"-P ":"")+"-X utf8 -m sash.server --host 127.0.0.1 --port "+port+" --idle-reset-secs 3600 --log-file "+Child.Quote(logPath);
             owned=new Child(Storage.ServerPython(settings.runtime),args,workingDirectory,
                 s=>ServerLine(s),s=>ServerLine(s),env);
             server=owned;Refresh();
@@ -466,7 +494,10 @@ internal sealed partial class Launcher {
                 s=>Ui(delegate{if(worker==child)WorkerEvent(s);}),s=>Ui(delegate{if(worker==child)workerTail=Tail(s);}),
                 new Dictionary<string,string>{{"PYTHONPATH",Path.Combine(settings.runtime,"client")},{"NO_PROXY","127.0.0.1,localhost,::1"}});
             worker=child;
-            child.Send(new{goal=settings.goal,preset=settings.preset=="custom"?"genshin_impact_cn":settings.preset,template=settings.preset=="custom"?settings.template:null});
+            sessionFolder=Path.Combine(Storage.Data,"logs","sessions",NewLogId());
+            child.Send(new{goal=settings.goal,preset=settings.preset=="custom"?"genshin_impact_cn":settings.preset,template=settings.preset=="custom"?settings.template:null,
+                journal=sessionFolder,launcher_version=Services.VersionText,model=settings.model,window=target.Title,
+                launcher_log=launcherLog,server_log=serverLog,recording=recordingRelativePath});
             hud.Attach(target.Handle,target.Pid);hud.ResetThought();hud.Show();
             Text("LiveThought","等待模型输出…");Text("LiveAction","");Stage("连接目标窗口");Status("会话运行中");Refresh();
             Trace("启动会话 · "+target.Title);main.WindowState=WindowState.Minimized;Desktop.Focus(target.Handle);
@@ -490,6 +521,7 @@ internal sealed partial class Launcher {
         try{m=Storage.Json.Deserialize<Dictionary<string,object>>(line);}catch{return;}
         if(m==null||!m.ContainsKey("event"))return;
         string type=(string)m["event"];
+        if(type=="journalError"){Fail("会话日志写入失败 · "+Convert.ToString(m["detail"]));return;}
         if(type=="inputsReleased"){if(!stopPending)hud.InputsReleased(Convert.ToInt32(m["request"]));return;}
         if(type=="api"){
             int status;long duration;
