@@ -81,7 +81,9 @@ internal sealed class GameRecording : IGameRecording {
         opt.MouseOptions.IsMousePointerEnabled=false;
         opt.AudioOptions.IsAudioEnabled=true;opt.AudioOptions.Channels=AudioChannels.Stereo;opt.AudioOptions.Bitrate=AudioBitrate.bitrate_192kbps;
         opt.AudioOptions.AudioSources.Add(new ProcessAudioSource(window.Pid));
-        overlay=new ImageOverlay(EncodePng(BitmapSource.Create(2,2,96,96,PixelFormats.Bgra32,null,new byte[16],8))){AnchorPoint=Anchor.TopLeft};
+        double dpi=Math.Max(1,Desktop.GetDpiForWindow(target.Handle)/96.0);
+        var badge=Hud.RecordingImage(null,Math.Min(240,Math.Max(40,bounds.Width/dpi-24)),dpi);
+        overlay=new ImageOverlay(EncodePng(badge)){AnchorPoint=Anchor.TopRight,Offset=new ScreenSize(12,12)};
         opt.OverlayOptions.Overlays.Add(overlay);
         encoder=Recorder.CreateRecorder(opt);
         encoder.OnRecordingComplete+=delegate{completed.TrySetResult(null);};
@@ -94,24 +96,18 @@ internal sealed class GameRecording : IGameRecording {
     }
     public void UpdateOverlay(Hud hud){
         if(stopping || Completion.IsCompleted || encoder.Status!=RecorderStatus.Recording)return;
-        bool shown=hud.VisibleForRecording(target.Handle);
-        if(shown)hud.UpdateLayout();
-        string state=shown?hud.RecordingContent():"";
-        var area=System.Drawing.Rectangle.Empty;
-        if(shown){
-            var game=Desktop.Bounds(target.Handle);
-            area=Desktop.Bounds(new WindowInteropHelper(hud).Handle);
-            area.Offset(-game.Left,-game.Top);
-        }
-        if(lastState==state && lastArea==area)return;
-        if(shown && area.Width>0 && area.Height>0){
-            double dpi=Desktop.GetDpiForWindow(new WindowInteropHelper(hud).Handle);
-            var image=new RenderTargetBitmap(area.Width,area.Height,dpi,dpi,PixelFormats.Pbgra32);
-            image.Render(hud);overlay.SourceStream=EncodePng(image);
-            overlay.Size=new ScreenSize(area.Width,area.Height);overlay.Offset=new ScreenSize(area.X,area.Y);
-        }else{
-            overlay.Size=new ScreenSize(1,1);overlay.Offset=new ScreenSize(-8,-8);
-        }
+        bool live=hud.TracksRecordingTarget(target.Handle);
+        bool editing=live && hud.IsComposing;
+        var area=Desktop.Bounds(target.Handle);
+        double dpi=Math.Max(1,Desktop.GetDpiForWindow(target.Handle)/96.0);
+        string state=(live?hud.RecordingContent():"手动录制")+dpi;
+        if(area.Width<2 || area.Height<2 || (lastState==state && lastArea.Size==area.Size))return;
+        double width=Math.Min(editing?740:live?410:240,Math.Max(40,area.Width/dpi-24));
+        var image=Hud.RecordingImage(live?hud:null,width,dpi);
+        overlay.SourceStream=EncodePng(image);overlay.Size=new ScreenSize(image.PixelWidth,image.PixelHeight);
+        overlay.AnchorPoint=editing?Anchor.BottomLeft:Anchor.TopRight;
+        int pad=(int)Math.Round(12*dpi);
+        overlay.Offset=editing?new ScreenSize(Math.Max(0,(area.Width-image.PixelWidth)/2),Math.Min((int)(96*dpi),area.Height/7)):new ScreenSize(pad,pad);
         if(encoder.GetDynamicOptionsBuilder().SetUpdatedOverlay(overlay).Apply()){lastState=state;lastArea=area;}
     }
     public void Stop(){if(stopping || Completion.IsCompleted)return;stopping=true;encoder.Stop();}

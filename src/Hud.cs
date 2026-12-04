@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -167,7 +168,32 @@ internal sealed class Hud : Window {
         action.Text=keys;inferenceMs=ms;RefreshMetrics();
     }
     public void ResetThought(){reason.Text="等待新目标的模型输出…";action.Text="";inferenceMs=-1;RefreshMetrics();}
-    internal bool VisibleForRecording(IntPtr game){return target==game && IsVisible && Opacity>0 && ActualWidth>0 && ActualHeight>0;}
+    internal bool TracksRecordingTarget(IntPtr game){return target==game && game!=IntPtr.Zero;}
+    internal static System.Windows.Media.Imaging.BitmapSource RecordingImage(Hud hud,double width,double scale){
+        bool editing=hud!=null && hud.IsComposing;
+        var lines=new StackPanel();
+        lines.Children.Add(Label("Lumine 2    ● REC",14,"#FFDA80",true));
+        if(editing){
+            lines.Children.Add(Label("修改游戏目标",20,"#F0F4FA",true));
+            lines.Children.Add(Label(hud.previousGoal.Text,13,"#B3C9D3"));
+            lines.Children.Add(Label(hud.nativeInput.Text,17,"#FFFFFF"));
+        }else{
+            lines.Children.Add(Label(hud==null?"手动录制":hud.phase.Text,18,"#FFFFFF",true));
+            if(hud!=null){
+                if(hud.metrics.Visibility==Visibility.Visible)lines.Children.Add(Label(hud.metrics.Text,14,"#FFDA80"));
+                lines.Children.Add(Label(hud.heading.Text,10,"#A4AEC0"));
+                var thought=Label(hud.reason.Text,15,"#DCE2EC");thought.MaxHeight=102;lines.Children.Add(thought);
+                lines.Children.Add(Label(hud.action.Text,13,"#B3C9D3"));
+            }
+        }
+        var panel=new Border{Width=width,MaxHeight=editing?360:320,ClipToBounds=true,Padding=new Thickness(17,12,17,12),
+            Background=editing?EditingSurface:B("#AF141C32"),Child=lines};
+        TextElement.SetFontFamily(panel,new FontFamily("Segoe UI, Microsoft YaHei UI"));
+        panel.Measure(new Size(width,Double.PositiveInfinity));panel.Arrange(new Rect(panel.DesiredSize));panel.UpdateLayout();
+        var bitmap=new System.Windows.Media.Imaging.RenderTargetBitmap(Math.Max(1,(int)Math.Ceiling(panel.ActualWidth*scale)),
+            Math.Max(1,(int)Math.Ceiling(panel.ActualHeight*scale)),96*scale,96*scale,PixelFormats.Pbgra32);
+        bitmap.Render(panel);return bitmap;
+    }
     internal string RecordingContent(){
         return String.Join("\n",phase.Text,metrics.Text,metrics.Visibility.ToString(),recordingBadge.Visibility.ToString(),reason.Text,action.Text,
             IsComposing.ToString(),IsComposing?previousGoal.Text:"",IsComposing?nativeInput.Text:"",hint.Text);
