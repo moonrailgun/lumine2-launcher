@@ -302,6 +302,8 @@
         <Button x:Name="RunGame" Style="{StaticResource Sun}" Content="开始运行" FontSize="17" FontWeight="Bold" Height="52" Padding="16,0"/>
         <Button x:Name="StopGame" Grid.Column="1" Content="停止" Margin="8,0,0,0" Height="52" MinWidth="76" Padding="14,0" ToolTip="立即停止 · Ctrl+F12"/>
        </Grid>
+       <TextBlock x:Name="RunModelWarning" Foreground="#AE2C34" FontWeight="SemiBold" FontSize="13"
+        TextWrapping="Wrap" Margin="1,10,1,0"/>
        <StackPanel Margin="1,22,0,0">
         <TextBlock x:Name="LiveStage" Foreground="#1B2461" FontWeight="Bold" FontSize="16" Text="等待会话" MaxHeight="40" TextTrimming="CharacterEllipsis"/>
         <TextBlock x:Name="LiveThought" Foreground="#4C4638" FontSize="13.5" Text="模型思考会在这里和悬浮层中显示。" Margin="0,9,0,0"

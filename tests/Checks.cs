@@ -296,6 +296,16 @@ internal static class Checks {
         Window w;using(var stream=Storage.Resource("Main.xaml")) w=(Window)XamlReader.Load(stream);
         var services=Services.Embedded();
         var owner=new Launcher(w,Settings.Load(),services,new Telemetry(services,false));
+        var warning=w.FindName("RunModelWarning") as TextBlock;
+        Require(warning!=null && warning.Visibility==Visibility.Visible && warning.Text.Contains("加载模型"),"show how to load the model beside the disabled run controls");
+        var warningColor=((SolidColorBrush)warning.Foreground).Color;
+        Require(warningColor.R>warningColor.G*2 && warningColor.R>warningColor.B*2,"model warning must be red");
+        var ready=typeof(Launcher).GetField("ready",BindingFlags.NonPublic|BindingFlags.Instance);
+        var refresh=typeof(Launcher).GetMethod("Refresh",BindingFlags.NonPublic|BindingFlags.Instance);
+        ready.SetValue(owner,true);refresh.Invoke(owner,null);
+        Require(warning.Visibility==Visibility.Collapsed && ((Button)w.FindName("RunGame")).IsEnabled,"hide the warning when the model is ready");
+        ready.SetValue(owner,false);refresh.Invoke(owner,null);
+        Require(warning.Visibility==Visibility.Visible && !((Button)w.FindName("RunGame")).IsEnabled,"restore the warning after unloading");
         ((TextBox)w.FindName("RuntimePath")).Text=@"D:\Games\Lumine2";
         ((TextBox)w.FindName("ModelPath")).Text=@"D:\Models\Lumine2";
         var panel=(FrameworkElement)w.Content;

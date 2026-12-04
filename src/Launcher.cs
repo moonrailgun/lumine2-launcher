@@ -315,6 +315,15 @@ internal sealed class Launcher {
         Btn("CancelDownload").IsEnabled=transfer!=null;
         Btn("LoadModel").IsEnabled=free;Btn("UnloadModel").IsEnabled=server!=null && worker==null && !unloading;
         Btn("RunGame").IsEnabled=ready && worker==null;Btn("StopGame").IsEnabled=worker!=null&&!stopPending;
+        var warning=Get<TextBlock>("RunModelWarning");
+        warning.Visibility=!ready && worker==null?Visibility.Visible:Visibility.Collapsed;
+        if(warning.Visibility==Visibility.Visible){
+            if(unloading)warning.Text="正在卸载模型，请等待卸载完成。";
+            else if(server!=null)warning.Text="正在加载模型，就绪后即可开始运行。";
+            else if(!free)warning.Text="正在准备模型与环境，完成后请点击「加载模型」。";
+            else if(!rt || !mo)warning.Text="模型未加载。请先在「模型与环境」准备环境和权重，再点击「加载模型」。";
+            else warning.Text="模型未加载。请先点击上方的「加载模型」。";
+        }
         Btn("PreviewFrame").IsEnabled=worker!=null && haveFrame && !stopPending;
         foreach(var b in new[]{"GamePreset","TargetWindow","BrowsePrompt","RefreshWindows"})Get<FrameworkElement>(b).IsEnabled=worker==null;
     }
