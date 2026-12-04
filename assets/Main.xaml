@@ -305,6 +305,10 @@
        </Grid>
        <TextBlock x:Name="RunModelWarning" Foreground="#AE2C34" FontWeight="SemiBold" FontSize="13"
         TextWrapping="Wrap" Margin="1,10,1,0"/>
+       <WrapPanel Margin="0,10,0,0" VerticalAlignment="Center">
+        <Button x:Name="RecordGame" Content="开始录制" Height="32" MinHeight="32" Padding="12,0" Margin="0,0,10,0"/>
+        <TextBlock x:Name="RecordingState" VerticalAlignment="Center" Style="{StaticResource Note}" TextWrapping="Wrap"/>
+       </WrapPanel>
        <StackPanel Margin="1,22,0,0">
         <TextBlock x:Name="LiveStage" Foreground="#1B2461" FontWeight="Bold" FontSize="16" Text="等待会话" MaxHeight="40" TextTrimming="CharacterEllipsis"/>
         <TextBlock x:Name="LiveThought" Foreground="#4C4638" FontSize="13.5" Text="模型思考会在这里和悬浮层中显示。" Margin="0,9,0,0"
@@ -387,6 +391,15 @@
     <StackPanel>
      <Border Background="#1B2461" Padding="40,30"><TextBlock Style="{StaticResource PageTitle}" Foreground="{StaticResource Cream}" Text="设置"/></Border>
      <StackPanel Margin="40,28">
+      <TextBlock Style="{StaticResource Section}" Text="游戏录像"/>
+      <CheckBox x:Name="AutoRecord" Content="开始运行后自动录制，结束会话时保存" Margin="0,16,0,8"/>
+      <TextBlock Style="{StaticResource Note}" Text="录制所选游戏窗口、游戏声音和可见的 Launcher 覆层。" TextWrapping="Wrap"/>
+      <WrapPanel Margin="0,18,0,0">
+       <StackPanel Width="150" Margin="0,0,18,0"><TextBlock Text="视频码率（Mbps）" Margin="0,0,0,6"/><ComboBox x:Name="RecordingBitrate"/></StackPanel>
+       <StackPanel Width="120"><TextBlock Text="录制帧率（fps）" Margin="0,0,0,6"/><ComboBox x:Name="RecordingFps"/></StackPanel>
+      </WrapPanel>
+      <TextBlock x:Name="RecordingEstimate" Style="{StaticResource Note}" TextWrapping="Wrap" Margin="0,10,0,12"/>
+      <Button x:Name="OpenRecordings" Content="打开录像目录" HorizontalAlignment="Left" Padding="14,0"/>
       <TextBlock Style="{StaticResource Section}" Text="隐私" Margin="0,30,0,12"/>
       <CheckBox x:Name="UsageStatistics" HorizontalAlignment="Left" Content="发送应用使用统计"
        ToolTip="向 Tianji 发送版本、页面访问、模型与会话事件、请求耗时及异常类型。"/>

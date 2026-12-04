@@ -83,6 +83,7 @@ try {
     if ($CheckTrackingChoice) {
         # Give the last foreground screen view its normal batch window before opting out.
         Open-Page 'NavSettings' 'UsageStatistics'
+        if ((Await-Control 'AutoRecord').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'Off') { throw 'Automatic recording must default to off' }
         Start-Sleep -Milliseconds 700
         $toggle=(Await-Control 'UsageStatistics').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
         if ($toggle.Current.ToggleState -ne 'On') { throw 'Expected configured telemetry to be selectable' }

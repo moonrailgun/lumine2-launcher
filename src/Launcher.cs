@@ -26,7 +26,7 @@ internal sealed class Preset {
     public Preset(string id,string label,string exe){Id=id;Label=label;Exe=exe;}
     public override string ToString(){return Label;}
 }
-internal sealed class Launcher {
+internal sealed partial class Launcher {
     readonly Window main;
     readonly Settings settings;
     readonly ListBox trace;
@@ -130,7 +130,7 @@ internal sealed class Launcher {
         combo.SelectionChanged+=delegate {if(worker!=null)return;settings.preset=((Preset)combo.SelectedItem).Id;RefreshWindows(true);UpdatePrompt();};
         foreach(var id in new[]{"RuntimePath","ModelPath"})Box(id).LostKeyboardFocus+=delegate{if(server==null && transfer==null && installer==null){try{Sync();Refresh();}catch(Exception ex){Fail(ex.Message);}}};
         Click("NavConsole",delegate{Nav("Console");});Click("NavLibrary",delegate{Nav("Library");});Click("NavHistory",delegate{Nav("History");});
-        Click("NavSettings",delegate{Nav("Settings");});
+        Click("NavSettings",delegate{Nav("Settings");});ConfigureRecording();
         Click("PickRuntime",delegate{Pick("RuntimePath");});Click("PickModel",delegate{Pick("ModelPath");});
         Click("Credits",delegate{
             string notice=String.Join("\n\n",new[]{Storage.ReadResource("credits.txt"),Storage.ReadResource("Lumine-Apache-2.0.txt"),Storage.ReadResource("PresentMon-LICENSE.txt"),Storage.ReadResource("ScreenRecorderLib-LICENSE.txt")});
@@ -158,6 +158,7 @@ internal sealed class Launcher {
         };
         main.StateChanged+=delegate{if(main.WindowState==WindowState.Minimized)telemetry.Flush();else if(ready)ReadPerformance();};
         main.Closing+=delegate(object sender,System.ComponentModel.CancelEventArgs e){
+            if(recording!=null){e.Cancel=true;closeAfterRecording=true;StopRecording();return;}
             if(pendingUpdate!=null){
                 try{Updates.Handoff(pendingUpdate,restartForUpdate);}
                 catch(Exception ex){
@@ -315,7 +316,7 @@ internal sealed class Launcher {
             Get<FrameworkElement>(b).IsEnabled=free;
         Btn("CancelDownload").IsEnabled=transfer!=null;
         Btn("LoadModel").IsEnabled=free;Btn("UnloadModel").IsEnabled=server!=null && worker==null && !unloading;
-        Btn("RunGame").IsEnabled=ready && worker==null;Btn("StopGame").IsEnabled=worker!=null&&!stopPending;
+        Btn("RunGame").IsEnabled=ready && worker==null && !savingRecording;Btn("StopGame").IsEnabled=worker!=null&&!stopPending;
         var warning=Get<TextBlock>("RunModelWarning");
         warning.Visibility=!ready && worker==null?Visibility.Visible:Visibility.Collapsed;
         if(warning.Visibility==Visibility.Visible){
@@ -326,7 +327,8 @@ internal sealed class Launcher {
             else warning.Text="模型未加载。请先点击上方的「加载模型」。";
         }
         Btn("PreviewFrame").IsEnabled=worker!=null && haveFrame && !stopPending;
-        foreach(var b in new[]{"GamePreset","TargetWindow","BrowsePrompt","RefreshWindows"})Get<FrameworkElement>(b).IsEnabled=worker==null;
+        foreach(var b in new[]{"GamePreset","TargetWindow","BrowsePrompt","RefreshWindows"})Get<FrameworkElement>(b).IsEnabled=worker==null && recording==null;
+        RefreshRecordingControls();
     }
     async void Download() {
         if(transfer!=null||server!=null||installer!=null)return;
@@ -447,7 +449,7 @@ internal sealed class Launcher {
         Trace("你 · "+s);if(worker!=null)Stage("正在切换目标");else Text("LiveStage","目标已保存");
     }
     async void Run(){
-        if(!ready || worker!=null)return;Child child=null;
+        if(!ready || worker!=null || savingRecording)return;Child child=null;
         try{
             Sync();var target=Get<ComboBox>("TargetWindow").SelectedItem as Target;
             if(target==null)throw new InvalidOperationException("请选择一个已打开的目标窗口。");
@@ -468,10 +470,12 @@ internal sealed class Launcher {
             hud.Attach(target.Handle,target.Pid);hud.ResetThought();hud.Show();
             Text("LiveThought","等待模型输出…");Text("LiveAction","");Stage("连接目标窗口");Status("会话运行中");Refresh();
             Trace("启动会话 · "+target.Title);main.WindowState=WindowState.Minimized;Desktop.Focus(target.Handle);
+            if(settings.autoRecord && recording==null)StartRecording(target,true);
             int code=await child.Completion;
             if(!closing && code!=0 && !stopPending){Trace("会话退出 · "+workerTail);Text("LiveStage","会话出错 · "+workerTail);}
         }catch(Exception ex){if(!closing)Fail(ex.Message);}
         finally{
+            if(recording!=null && sessionRecording)StopRecording();
             if(child!=null)child.Dispose();EndTrackedSession();worker=null;stopPending=false;haveFrame=false;
             if(hwnd!=IntPtr.Zero){Desktop.UnregisterHotKey(hwnd,1);Desktop.UnregisterHotKey(hwnd,2);}
             if(!closing){hud.EndCompose();hud.Hide();if(child!=null){main.WindowState=WindowState.Normal;main.Activate();Status(ready?"模型已就绪":"服务已停止");Trace("会话已结束");}Refresh();}
