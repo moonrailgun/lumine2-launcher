@@ -20,6 +20,8 @@ Run Lumine 2 locally on Windows to control a game with the keyboard and mouse. A
 
 Presets cover Genshin Impact, Cyberpunk 2077 and Marvel’s Spider-Man 2. For another game, choose its window and supply a UTF-8 prompt file.
 
+To upgrade from v1.0.1 or an earlier release, close the launcher and copy `Lumine2Launcher.exe` from the new ZIP into your existing launcher folder. This keeps your `LumineData` in place. Subsequent updates use the portable ZIP through **检查更新** (Check for updates).
+
 Press **Ctrl+F11** to take over the game. The HUD confirms when the model has released its keys and mouse buttons. Press the shortcut again to resume the current goal from the latest game view. Recording continues during takeover.
 
 With the game in focus, press **F8** or **Ctrl+Alt+Space** to open the goal editor with your Windows input method. Game controls pause while you edit. Confirm any IME candidate first, then press **Enter** to send or **Shift+Enter** for a new line. Press **F8** again to cancel the edit, or **Ctrl+F12** to stop the session.
@@ -44,7 +46,8 @@ Run these commands from the repository root in Windows PowerShell.
 
 ```powershell
 .\package.ps1
-.\dist\Lumine2Launcher\Lumine2Launcher.exe
 ```
+
+The release package is `dist/Lumine2Launcher-Windows-x64.zip`.
 
 [Lumine 2 project](https://github.com/LumineResearch/Lumine2) · [Model weights](https://huggingface.co/LumineResearch/Lumine2) · [Credits and licenses](assets/credits.txt)

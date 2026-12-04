@@ -55,5 +55,5 @@
 - `tests/transfers.py` 和 `tests/session_guards.py` 分别检查下载中断和客户端运行边界。
 - `tests/model_cycle.ps1` 从正常界面驱动实际 GPU 加载、推理和卸载。提供 `-ArenaPython`（有 Tk 的 Python 解释器）还会校验已有权重、选择独立练习窗、实测整条控制路径。
 - `python tests/telemetry_http.py .qa/Checks.exe --ui` 复查真实界面和统计开关。可附加 `--model-cycle <引擎目录> <权重目录> <测试图>` 复查四个业务事件和实际推理请求。启动此命令的 Python 需支持 Tk，原生引擎目录内需已有 `server/.venv-windows`。
-- 验证程序的 `online-screen` 模式打开真实控制台并打印该页面在已配置 Tianji 服务的 HTTP 状态；`updates` 模式接收 1.0.0 EXE、1.0.1 测试 EXE 和一个空目录，验证 Windows 替换流程。
+- 验证程序的 `online-screen` 模式打开真实控制台并打印该页面在已配置 Tianji 服务的 HTTP 状态。`updates` 模式接收 1.0.0 EXE、1.0.1 便携 ZIP 和一个空目录，验证从 ZIP 更新、替换和重启的流程。
 - [独立界面预览](preview.html) 包含默认窗口和窄窗口的三页原生渲染图。

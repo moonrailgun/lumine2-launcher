@@ -20,6 +20,8 @@
 
 内置《原神》《赛博朋克 2077》和《漫威蜘蛛侠 2》预设。其他游戏可以选择对应窗口并指定 UTF-8 提示词文件。
 
+从 v1.0.1 或更早的发布版升级时，请关闭启动器，将新版 ZIP 内的 `Lumine2Launcher.exe` 复制到原启动器目录。这样会沿用已有的 `LumineData`。之后可通过「检查更新」直接从便携 ZIP 升级。
+
 按 **Ctrl+F11** 暂停。覆层显示「已暂停 · 手动接管」后即可接手键鼠，再按一次，模型会根据当前画面继续目标。接管期间录像继续。
 
 游戏位于前台时，按 **F8** 或 **Ctrl+Alt+Space** 打开目标编辑框，使用 Windows 输入法。编辑期间暂停游戏操作。选字上屏后按 **Enter** 发送，**Shift+Enter** 换行，再按 **F8** 取消并继续原目标，按 **Ctrl+F12** 停止会话。
@@ -44,7 +46,8 @@
 
 ```powershell
 .\package.ps1
-.\dist\Lumine2Launcher\Lumine2Launcher.exe
 ```
+
+发布包位于 `dist/Lumine2Launcher-Windows-x64.zip`。
 
 [Lumine 2 项目](https://github.com/LumineResearch/Lumine2) · [模型权重](https://huggingface.co/LumineResearch/Lumine2) · [素材来源与许可](assets/credits.txt)
