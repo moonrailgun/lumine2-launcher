@@ -140,7 +140,7 @@ internal class Settings {
         if(!new[]{0,8,16,24,40}.Contains(s.recordingMbps))s.recordingMbps=0;
         if(s.recordingFps!=30 && s.recordingFps!=60)s.recordingFps=30;
         s.runtime=Resolve(s.runtime)??Find(Path.Combine(Storage.Data,"engine"),new[]{"Lumine2"},Storage.RuntimeReady);
-        s.model=Resolve(s.model)??Find(Path.Combine(Storage.Data,"models","Lumine2"),new[]{"models","Lumine2"},Storage.ModelReady);
+        s.model=Resolve(s.model)??Path.Combine(Storage.Data,"models","Lumine2");
         s.template=Resolve(s.template);
         s.goal=s.goal??"观察当前画面，推进主线任务。";
         s.preset=s.preset??"genshin_impact_cn";

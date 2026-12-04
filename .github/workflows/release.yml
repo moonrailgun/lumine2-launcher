@@ -16,7 +16,7 @@ jobs:
           LUMINE_TIANJI_URL: ${{ vars.LUMINE_TIANJI_URL }}
         run: |
           $version = $env:GITHUB_REF_NAME.Substring(1)
-          .\build.ps1 -Version $version -UpdateRepository $env:GITHUB_REPOSITORY
+          .\package.ps1 -Version $version -UpdateRepository $env:GITHUB_REPOSITORY
           .\build.ps1 -Version $version -UpdateRepository $env:GITHUB_REPOSITORY -TestHarness -Output "$env:RUNNER_TEMP\Checks.exe"
           & "$env:RUNNER_TEMP\Checks.exe" hud-input
           if ($LASTEXITCODE) { throw 'Input check failed' }
@@ -31,5 +31,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create $env:GITHUB_REF_NAME dist/Lumine2Launcher.exe --verify-tag --title $env:GITHUB_REF_NAME --generate-notes
+          gh release create $env:GITHUB_REF_NAME dist/Lumine2Launcher-Windows-x64.zip dist/Lumine2Launcher/Lumine2Launcher.exe --verify-tag --title $env:GITHUB_REF_NAME --generate-notes
           if ($LASTEXITCODE) { throw 'Release publication failed' }
