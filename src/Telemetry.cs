@@ -13,7 +13,7 @@ internal enum Usage { ModelVerified, ModelLoaded, GameStarted, GameStopped }
 
 internal sealed class Telemetry {
     internal const string ReleasePath="/repos/[owner]/[repo]/releases/latest";
-    internal const string UpdatePath="/[owner]/[repo]/releases/download/[tag]/Lumine2Launcher.exe";
+    internal const string UpdatePath="/[owner]/[repo]/releases/download/[tag]/Lumine2Launcher-Windows-x64.zip";
     internal const string ModelPath="/[owner]/[repo]/resolve/[revision]/[file]";
     readonly HttpClient http;
     readonly Uri address;

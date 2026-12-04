@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -36,7 +37,8 @@ internal sealed class ReleaseAsset {
     public long size {get;set;}
 }
 internal sealed class Updates {
-    const string Asset="Lumine2Launcher.exe";
+    const string Asset="Lumine2Launcher-Windows-x64.zip";
+    const string LauncherEntry="Lumine2Launcher/Lumine2Launcher.exe";
     const long Limit=64*1024*1024;
     readonly string repo,folder;
     readonly HttpClient client;
@@ -54,13 +56,51 @@ internal sealed class Updates {
         version=new Version(parsed.Major,parsed.Minor,parsed.Build,0);return true;
     }
     static string Hash(string file){
-        using(var stream=File.OpenRead(file))using(var sha=SHA256.Create())
-            return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant();
+        using(var stream=File.OpenRead(file))return Hash(stream);
+    }
+    static string Hash(Stream stream){
+        using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant();
     }
     static bool ValidBinary(string file,Version expected,string digest){
         if(!File.Exists(file) || new FileInfo(file).Length>Limit || Hash(file)!=digest)return false;
-        var info=FileVersionInfo.GetVersionInfo(file);
-        return info.ProductName=="Lumine 2 Launcher" && AssemblyName.GetAssemblyName(file).Version==expected;
+        return MatchesVersion(file,expected);
+    }
+    static bool MatchesVersion(string file,Version version){
+        return FileVersionInfo.GetVersionInfo(file).ProductName=="Lumine 2 Launcher" && AssemblyName.GetAssemblyName(file).Version==version;
+    }
+    static void Promote(string temp,string destination){
+        if(File.Exists(destination))File.Replace(temp,destination,null);else File.Move(temp,destination);
+    }
+    static async Task CopyExact(Stream input,FileStream output,long size,CancellationToken token){
+        var buffer=new byte[65536];int n;
+        while((n=await input.ReadAsync(buffer,0,buffer.Length,token).ConfigureAwait(false))>0){
+            if(output.Length+n>size)throw new InvalidDataException("更新文件大小不符。");
+            await output.WriteAsync(buffer,0,n,token).ConfigureAwait(false);
+        }
+        if(output.Length!=size)throw new InvalidDataException("更新文件不完整。");
+    }
+    async Task<AvailableUpdate> StageFromPackage(string file,long size,string digest,Version version,CancellationToken token){
+        if(!File.Exists(file))return null;
+        using(var stream=File.OpenRead(file)){
+            if(stream.Length!=size || Hash(stream)!=digest)return null;
+            stream.Position=0;
+            using(var zip=new ZipArchive(stream,ZipArchiveMode.Read)){
+                var entries=zip.Entries.Where(e=>e.FullName==LauncherEntry).Take(2).ToArray();
+                if(entries.Length!=1 || entries[0].Length<=0 || entries[0].Length>Limit)
+                    throw new InvalidDataException("更新压缩包中的启动器缺失、重复或大小异常。");
+                string temp=Path.Combine(folder,Guid.NewGuid().ToString("N")+".next");
+                try{
+                    using(var input=entries[0].Open())
+                    using(var output=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,true))
+                        await CopyExact(input,output,entries[0].Length,token).ConfigureAwait(false);
+                    if(!MatchesVersion(temp,version))throw new InvalidDataException("压缩包中的启动器版本不符。");
+                    string candidate=Path.Combine(folder,"launcher.next");
+                    string binaryDigest=Hash(temp);
+                    Promote(temp,candidate);
+                    return new AvailableUpdate{Version=version,Digest=binaryDigest,File=candidate};
+                }finally{File.Delete(temp);}
+            }
+        }
     }
     async Task<HttpResponseMessage> Get(string url,bool stream,ApiCall call){
         using(var request=new HttpRequestMessage(HttpMethod.Get,url)){
@@ -83,30 +123,25 @@ internal sealed class Updates {
             throw new InvalidDataException("新版发布文件不完整，请稍后重试。");
         string digest=asset.digest.Substring(7).ToLowerInvariant();
         Directory.CreateDirectory(folder);
-        string candidate=Path.Combine(folder,"launcher.next");
-        if(!ValidBinary(candidate,version,digest)){
-            string tmp=Path.Combine(folder,Guid.NewGuid().ToString("N")+".download");
-            try {
-                string url="https://github.com/"+repo+"/releases/download/"+release.tag_name+"/"+Asset;
-                using(var call=new ApiCall(tracking,Telemetry.UpdatePath,token))
-                using(var reply=await Get(url,true,call).ConfigureAwait(false)){
-                    reply.EnsureSuccessStatusCode();
-                    using(token.Register(reply.Dispose))
-                    using(var input=await reply.Content.ReadAsStreamAsync().ConfigureAwait(false))
-                    using(var output=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,true)){
-                        var buffer=new byte[65536];int n;
-                        while((n=await input.ReadAsync(buffer,0,buffer.Length,token).ConfigureAwait(false))>0){
-                            if(output.Length+n>asset.size)throw new InvalidDataException("更新文件大小不符。");
-                            await output.WriteAsync(buffer,0,n,token).ConfigureAwait(false);
-                        }
-                        if(output.Length!=asset.size)throw new InvalidDataException("更新下载不完整。");
-                    }
-                }
-                if(!ValidBinary(tmp,version,digest))throw new InvalidDataException("更新文件的版本或 SHA-256 校验失败。");
-                if(File.Exists(candidate))File.Replace(tmp,candidate,null);else File.Move(tmp,candidate);
-            } finally {if(File.Exists(tmp))File.Delete(tmp);}
-        }
-        return new AvailableUpdate{Version=version,Digest=digest,File=candidate};
+        string cached=Path.Combine(folder,"launcher.zip");
+        var update=await StageFromPackage(cached,asset.size,digest,version,token).ConfigureAwait(false);
+        if(update!=null)return update;
+        string tmp=Path.Combine(folder,Guid.NewGuid().ToString("N")+".download");
+        try {
+            string url="https://github.com/"+repo+"/releases/download/"+release.tag_name+"/"+Asset;
+            using(var call=new ApiCall(tracking,Telemetry.UpdatePath,token))
+            using(var reply=await Get(url,true,call).ConfigureAwait(false)){
+                reply.EnsureSuccessStatusCode();
+                using(token.Register(reply.Dispose))
+                using(var input=await reply.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                using(var output=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,true))
+                    await CopyExact(input,output,asset.size,token).ConfigureAwait(false);
+            }
+            update=await StageFromPackage(tmp,asset.size,digest,version,token).ConfigureAwait(false);
+            if(update==null)throw new InvalidDataException("更新压缩包的 SHA-256 校验失败。");
+            Promote(tmp,cached);
+            return update;
+        }finally{File.Delete(tmp);}
     }
     public static void Handoff(AvailableUpdate update,bool restart){
         string self=Assembly.GetExecutingAssembly().Location;

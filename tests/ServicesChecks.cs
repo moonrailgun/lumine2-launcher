@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Reflection;
@@ -22,19 +23,23 @@ internal static class ServicesChecks {
             string endpoint=request.RequestUri.AbsoluteUri;
             Need(request.Method==HttpMethod.Get && request.Headers.UserAgent.Count>0,"wrong update request");
             if(endpoint=="https://api.github.com/repos/fixture/launcher/releases/latest"){
-                var data=new {draft=Draft,prerelease=false,tag_name=Tag,assets=new[]{new {name="Lumine2Launcher.exe",size=Bytes.Length,digest=Digest}}};
+                var data=new {draft=Draft,prerelease=false,tag_name=Tag,assets=new[]{new {name="Lumine2Launcher-Windows-x64.zip",size=Bytes.Length,digest=Digest}}};
                 return Task.FromResult(new HttpResponseMessage(Missing?HttpStatusCode.NotFound:HttpStatusCode.OK){Content=new StringContent(Storage.Json.Serialize(data))});
             }
-            Need(endpoint=="https://github.com/fixture/launcher/releases/download/"+Tag+"/Lumine2Launcher.exe","asset origin or path changed");
+            Need(endpoint=="https://github.com/fixture/launcher/releases/download/"+Tag+"/Lumine2Launcher-Windows-x64.zip","asset origin or path changed");
             Assets++;
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new ByteArrayContent(Bytes)});
         }
     }
-    internal static void Update(string oldExe,string newer,string dir) {
+    internal static void Update(string oldExe,string newerZip,string dir) {
         Directory.CreateDirectory(dir);
-        byte[] bytes=File.ReadAllBytes(newer);
+        byte[] package=File.ReadAllBytes(newerZip),bytes;
+        using(var zip=new ZipArchive(new MemoryStream(package),ZipArchiveMode.Read))
+        using(var input=zip.GetEntry("Lumine2Launcher/Lumine2Launcher.exe").Open())
+        using(var buffer=new MemoryStream()){input.CopyTo(buffer);bytes=buffer.ToArray();}
         string hash=Hash(bytes);
-        var fake=new FakeRelease{Bytes=bytes,Digest="sha256:"+hash};
+        string packageDigest="sha256:"+Hash(package);
+        var fake=new FakeRelease{Bytes=package,Digest=packageDigest};
         string data=Path.Combine(dir,"LumineData"),staging=Path.Combine(data,"update");
         using(var client=new HttpClient(fake)){
             var releases=new Updates("fixture/launcher",staging,client);
@@ -47,7 +52,13 @@ internal static class ServicesChecks {
             fake.Missing=false;fake.Digest="sha256:"+new string('0',64);
             bool rejected=false;try{check();}catch(InvalidDataException){rejected=true;}
             Need(rejected && !File.Exists(Path.Combine(staging,"launcher.next")),"bad bytes published");
-            fake.Digest="sha256:"+hash;fake.Tag="v1.0.2";rejected=false;
+            using(var malformed=new MemoryStream()){
+                using(var zip=new ZipArchive(malformed,ZipArchiveMode.Create,true))zip.CreateEntry("Other/Lumine2Launcher.exe");
+                fake.Bytes=malformed.ToArray();fake.Digest="sha256:"+Hash(fake.Bytes);
+            }
+            rejected=false;try{check();}catch(InvalidDataException){rejected=true;}
+            Need(rejected && !File.Exists(Path.Combine(staging,"launcher.next")),"incorrect archive layout accepted");
+            fake.Bytes=package;fake.Digest=packageDigest;fake.Tag="v1.0.2";rejected=false;
             try{check();}catch(InvalidDataException){rejected=true;}
             Need(rejected,"mislabeled binary");
             fake.Tag="v1.0.1";var update=check();int downloads=fake.Assets;
@@ -76,7 +87,7 @@ internal static class ServicesChecks {
         Directory.CreateDirectory(restartStage);
         string restartExe=Path.Combine(restartDir,"Lumine2Launcher.exe");
         File.Copy(Assembly.GetExecutingAssembly().Location,restartExe);
-        File.Copy(newer,Path.Combine(restartStage,"launcher.next"));
+        File.WriteAllBytes(Path.Combine(restartStage,"launcher.next"),bytes);
         using(var initiate=Process.Start(new ProcessStartInfo(restartExe,"handoff "+hash){UseShellExecute=false,CreateNoWindow=true})){
             Need(initiate.WaitForExit(8000) && initiate.ExitCode==0,"handoff start");
         }

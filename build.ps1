@@ -20,7 +20,7 @@ if ($TianjiUrl) {
 }
 $framework = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319'
 $csc = Join-Path $framework 'csc.exe'
-$common = @('System','System.Core','System.Xaml','System.Web.Extensions','System.Windows.Forms','System.Drawing','System.Net.Http')
+$common = @('System','System.Core','System.Xaml','System.Web.Extensions','System.Windows.Forms','System.Drawing','System.Net.Http','System.IO.Compression')
 $wpf = @('WindowsBase','PresentationCore','PresentationFramework')
 $refs = @($common | ForEach-Object { '/reference:' + (Join-Path $framework ($_ + '.dll')) })
 $refs += @($wpf | ForEach-Object { '/reference:' + (Join-Path $framework ('WPF/' + $_ + '.dll')) })
