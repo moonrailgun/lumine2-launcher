@@ -211,6 +211,8 @@ class Controls:
         self.lock = threading.RLock()
         self.stop = threading.Event()
         self.editing = threading.Event()
+        self.paused = threading.Event()
+        self.pause_version = 0
         self.edit_request = 0
         self.goal = goal
         self.version = 1
@@ -228,6 +230,15 @@ class Controls:
                     self.journal.write("operator", command=command)
                 if command.get("cmd") == "stop":
                     break
+                if command.get("cmd") == "pause":
+                    with self.lock:
+                        if command["active"] and not self.paused.is_set():
+                            self.version += 1  # Invalidate both the in-flight reply and any retained input batch.
+                            self.pause_version = self.version
+                            self.last_frame = None
+                            self.paused.set()
+                        elif not command["active"]:
+                            self.paused.clear()
                 if command.get("cmd") == "editing":
                     with self.lock:
                         if command["active"]:
@@ -298,7 +309,7 @@ class WindowGame(GeneralGameEnv):
     def focused(self):
         if not self.valid():
             raise EndSession("目标窗口已关闭")
-        return (not self.controls.editing.is_set() and not win32gui.IsIconic(self.target)
+        return (not self.controls.paused.is_set() and not self.controls.editing.is_set() and not win32gui.IsIconic(self.target)
                 and win32gui.GetForegroundWindow() == self.target)
 
     def _assert_game_focus(self):
@@ -325,6 +336,9 @@ class WindowGame(GeneralGameEnv):
         # Publish a new goal between input slices. Once "accepted" is emitted,
         # no press or movement from the previous goal can race past that event.
         with self.controls.lock:
+            mouse, keys = action
+            if any(key.lower() in {"ctrl", "ctrlleft", "ctrlright"} for key in keys):
+                action = mouse, [key for key in keys if key.lower() != "f11"]
             self.scrolling = bool(action[0][2])
             try:
                 self._assert_game_focus()
@@ -420,6 +434,7 @@ def run(args, initial, controls):
                 ready_action = None
                 had_focus = None
                 released_request = None
+                released_pause = 0
                 errors = 0
                 last_stage = None
                 def stage(value):
@@ -433,10 +448,18 @@ def run(args, initial, controls):
                     if not focused:
                         game._execute_no_op_action()
                         with controls.lock:
+                            paused = controls.paused.is_set()
+                            if paused and released_pause != controls.pause_version:
+                                released_pause = controls.pause_version
+                                controls.journal.write("inputs_released",version=released_pause,reason="takeover")
+                                emit("paused", version=released_pause)
                             if controls.editing.is_set() and released_request != controls.edit_request:
                                 released_request = controls.edit_request
                                 emit("inputsReleased", request=released_request)
-                        stage("编辑目标，操作已暂停" if controls.editing.is_set() else "等待目标窗口获得焦点")
+                        if not paused:
+                            stage("编辑目标，操作已暂停" if controls.editing.is_set() else "等待目标窗口获得焦点")
+                        else:
+                            last_stage = None
                         if had_focus is not False:
                             ready_action = None
                         had_focus = False
@@ -449,10 +472,9 @@ def run(args, initial, controls):
                         controls.stop.wait(0.05)
                         continue
                     if had_focus is False and future is not None:
-                        while not future.done() and not controls.stop.wait(0.02):
-                            pass
-                        if controls.stop.is_set():
-                            break
+                        if not future.done():
+                            controls.stop.wait(0.02)
+                            continue
                         with contextlib.suppress(Exception):
                             future.result()
                         controls.journal.write("discarded",step=seq,reason="focus_changed")

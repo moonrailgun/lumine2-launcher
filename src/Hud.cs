@@ -28,7 +28,7 @@ internal sealed class Hud : Window {
     readonly DispatcherTimer anchor;
     bool f8Down,f8Captured;
     const int F8=0x77;
-    const string ShortcutHint="F8 / Ctrl+Alt+Space 更改目标   ·   Ctrl+F12 停止";
+    const string ShortcutHint="F8 更改目标   ·   Ctrl+F11 暂停 / 继续   ·   Ctrl+F12 停止";
     bool showFps,showFrameTime,showInference;
     int inferenceMs=-1,gamePid;
     GameFrames frames;

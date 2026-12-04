@@ -301,6 +301,7 @@
        <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <Button x:Name="RunGame" Style="{StaticResource Sun}" Content="开始运行" FontSize="17" FontWeight="Bold" Height="52" Padding="16,0"/>
+        <Button x:Name="PauseGame" Style="{StaticResource Sun}" Content="暂停接管" Visibility="Collapsed" FontSize="17" FontWeight="Bold" Height="52" Padding="16,0" ToolTip="暂停或继续当前会话 · Ctrl+F11"/>
         <Button x:Name="StopGame" Grid.Column="1" Content="停止" Margin="8,0,0,0" Height="52" MinWidth="76" Padding="14,0" ToolTip="立即停止 · Ctrl+F12"/>
        </Grid>
        <TextBlock x:Name="RunModelWarning" Foreground="#AE2C34" FontWeight="SemiBold" FontSize="13"
@@ -322,7 +323,7 @@
        </StackPanel>
        <Grid Margin="1,26,0,0">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <TextBlock Text="Ctrl+F12  立即停止" VerticalAlignment="Center" Foreground="#6C6151" FontSize="12"/>
+        <TextBlock Text="Ctrl+F11 暂停 / 继续　Ctrl+F12 停止" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="#6C6151" FontSize="12"/>
         <Button x:Name="PreviewFrame" Grid.Column="1" Content="查看模型画面" FontSize="12" Height="32" Padding="12,0" MinHeight="32"/>
        </Grid>
       </StackPanel>

@@ -147,6 +147,12 @@ internal static class Checks {
                 RecordWindow(a[1],a[2],Int32.Parse(a[3]),Int32.Parse(a[4]));break;
             case "record-flow":
                 RecordingFlow(new IntPtr(Int64.Parse(a[1])),Int32.Parse(a[2]),a[3]);break;
+            case "takeover-shortcut":
+                CheckTakeoverShortcut();break;
+            case "echo-controls":
+                string command;
+                while((command=Console.ReadLine())!=null){Console.WriteLine(command);Console.Out.Flush();}
+                break;
             case "child-job":
                 CheckChild();break;
             case "job-fixture":
@@ -166,6 +172,43 @@ internal static class Checks {
         }catch(Exception ex){Console.Error.WriteLine(ex.ToString());return 1;}
     }
     static void Require(bool ok,string why){if(!ok)throw new Exception(why);}
+    [DllImport("user32")] static extern IntPtr SendMessage(IntPtr hwnd,uint message,IntPtr w,IntPtr l);
+    static void CheckTakeoverShortcut(){
+        Window w;using(var stream=Storage.Resource("Main.xaml"))w=(Window)XamlReader.Load(stream);
+        var services=Services.Embedded();
+        var owner=new Launcher(w,Settings.Load(),services,new Telemetry(services,false));
+        var hwnd=new System.Windows.Interop.WindowInteropHelper(w).EnsureHandle();
+        var flags=BindingFlags.NonPublic|BindingFlags.Instance;
+        var type=typeof(Launcher);
+        var worker=type.GetField("worker",flags);
+        var commands=new System.Collections.Concurrent.BlockingCollection<string>();
+        using(var child=new Child(Assembly.GetExecutingAssembly().Location,"echo-controls",Storage.Base,commands.Add,null)){
+            worker.SetValue(owner,child);
+            try{
+                type.GetMethod("RegisterSessionHotkeys",flags).Invoke(owner,null);
+                Require(!Desktop.RegisterHotKey(hwnd,92,2,0x7A),"session owns Ctrl+F11");
+                Action chord=()=>SendMessage(hwnd,0x312,new IntPtr(3),new IntPtr(0x7A0002));
+                foreach(bool paused in new[]{true,false}){
+                    chord();
+                    string line;
+                    Require(commands.TryTake(out line,2000),"shortcut did not reach worker");
+                    var sent=Storage.Json.Deserialize<Dictionary<string,object>>(line);
+                    Require((string)sent["cmd"]=="pause" && (bool)sent["active"]==paused,"shortcut toggles manual takeover");
+                    Require((string)((Button)w.FindName("PauseGame")).Content==(paused?"继续运行":"暂停接管"),"console shows next action");
+                    if(paused){
+                        type.GetMethod("WorkerEvent",flags).Invoke(owner,new object[]{"{\"event\":\"paused\",\"version\":1}"});
+                        Require(((TextBlock)w.FindName("LiveStage")).Text.Contains("手动接管"),"confirmation after worker releases inputs");
+                    }
+                }
+            }finally{
+                worker.SetValue(owner,null);
+                type.GetMethod("ReleaseSessionHotkeys",flags).Invoke(owner,null);
+            }
+            Require(Desktop.RegisterHotKey(hwnd,92,2,0x7A),"Ctrl+F11 available after session");
+            Desktop.UnregisterHotKey(hwnd,92);
+        }
+        w.Close();
+    }
     static void RecordingFlow(IntPtr target,int port,string runtime){
         Desktop.SetProcessDpiAwarenessContext(new IntPtr(-4));
         SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());

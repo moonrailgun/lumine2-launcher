@@ -1,6 +1,8 @@
 """Deterministic input-boundary and capture contract checks, no desktop input emitted."""
 import importlib.util
+import io
 import json
+import queue
 from pathlib import Path
 import threading
 import time
@@ -147,6 +149,91 @@ class GuardTests(unittest.TestCase):
             with self.assertRaises(s.InterruptedBatch):game._assert_game_focus()
             controls.editing.clear()
             game._assert_game_focus()
+
+    def test_manual_pause_blocks_model_input_after_editor_closes(self):
+        controls, game = self.make_game()
+        def command(line):
+            with mock.patch.object(s.sys, "stdin", io.StringIO(line + "\n")):
+                controls.read()
+            controls.stop.clear()  # The single-line fixture closed its pipe.
+        with mock.patch.object(game,"valid",return_value=True), mock.patch.object(s.win32gui,"GetForegroundWindow",return_value=123), mock.patch.object(s.win32gui,"IsIconic",return_value=False):
+            command('{"cmd":"pause","active":true}')
+            command('{"cmd":"editing","active":true,"request":1}')
+            command('{"cmd":"editing","active":false}')
+            self.assertFalse(game.focused(), "closing the editor must keep manual control")
+            command('{"cmd":"pause","active":false}')
+            self.assertTrue(game.focused())
+            self.assertEqual(controls.goal, "old")
+            with self.assertRaises(s.InterruptedBatch):
+                game._assert_game_focus()  # A batch computed before takeover is stale even after resume.
+
+    def test_model_cannot_activate_takeover_shortcut(self):
+        _, game = self.make_game()
+        events=[]
+        with mock.patch.object(game,"focused",return_value=True), mock.patch.object(game,"_set_key",side_effect=lambda key,down:events.append((key,down))):
+            game.step([((0,0,0),["ctrl","f11"])])
+        self.assertIn(("ctrl", True), events)
+        self.assertNotIn(("f11", True), events)
+
+    def test_takeover_discards_slow_reply_releases_inputs_and_stops_while_paused(self):
+        controls, game = self.make_game()
+        commands = queue.Queue()
+        paused = queue.Queue()
+        started, finish, pressed = (threading.Event() for _ in range(3))
+        screen = ["before"]
+        observed, keys, failures = [], [], []
+        def infer(client, system, frame, index, version, ctrl):
+            observed.append(frame)
+            if frame == "before":
+                started.set()
+                if not finish.wait(3):
+                    raise AssertionError("old reply timed out")
+            held = ["w"] if frame == "before" else ["a", "LMB"]
+            return version, "", [((0,0,0), held)] * 6, 1
+        def key(name, down):
+            keys.append((name, down))
+            if all((k, True) in keys for k in ["a","LMB"]):
+                pressed.set()
+        def emit(event, **data):
+            if event == "paused":
+                paused.put(set(game.active_keys))
+        def run():
+            try:
+                s.run(mock.Mock(port=8000,hwnd=123,pid=456),{"preset":"genshin_impact_cn"},controls)
+            except Exception as exc:
+                failures.append(exc)
+        def command(kind, **data):
+            commands.put(json.dumps(dict(cmd=kind, **data)))
+        with mock.patch.object(s.sys,"stdin",iter(commands.get,None)), mock.patch.object(s,"emit",side_effect=emit), \
+             mock.patch.object(s,"infer",side_effect=infer), mock.patch.object(s,"SessionClient") as client, \
+             mock.patch.object(s,"WindowGame",return_value=game), mock.patch.object(game,"observation",side_effect=lambda:screen[0]), \
+             mock.patch.object(game,"_set_key",side_effect=key), mock.patch.object(s.win32gui,"IsIconic",return_value=False), \
+             mock.patch.object(s.win32gui,"GetForegroundWindow",return_value=123), mock.patch.object(s.win32gui,"IsWindow",return_value=True), \
+             mock.patch.object(s.win32process,"GetWindowThreadProcessId",return_value=(42,456)):
+            client.return_value.__enter__.return_value.health.return_value={"reasoning":False}
+            reader=threading.Thread(target=controls.read); worker=threading.Thread(target=run)
+            reader.start();worker.start()
+            try:
+                self.assertTrue(started.wait(3))
+                command("pause",active=True)
+                self.assertEqual(paused.get(timeout=2),set())
+                screen[0]="after";finish.set()
+                time.sleep(.15)
+                self.assertEqual(observed,["before"])
+                command("pause",active=False)
+                self.assertTrue(pressed.wait(3))
+                command("pause",active=True)
+                self.assertEqual(paused.get(timeout=2),set())
+                self.assertNotIn(("w",True),keys)
+                for k in ["a","LMB"]:
+                    self.assertIn((k,False),keys)
+                command("stop")
+                worker.join(2)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(failures,[])
+            finally:
+                finish.set();commands.put(None);controls.stop.set()
+                reader.join(3);worker.join(3)
 
     def test_goal_cutover_and_release(self):
         c,g=self.make_game()

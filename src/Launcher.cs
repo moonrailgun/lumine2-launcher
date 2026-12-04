@@ -47,6 +47,8 @@ internal sealed partial class Launcher {
     Child server,worker,installer;
     int port;
     bool ready,closing,stopPending,unloading;
+    bool manuallyPaused;
+    int pauseVersion;
     string serverLog,sessionFolder;
     static string NewLogId(){return DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss")+"_"+Guid.NewGuid().ToString("N").Substring(0,8);}
     readonly string launcherLog=Path.Combine("logs","launcher",NewLogId()+".jsonl");
@@ -171,6 +173,7 @@ internal sealed partial class Launcher {
         Click("CancelDownload",delegate{if(transfer!=null)transfer.Cancel();});
         Click("LoadModel",Load);Click("UnloadModel",Unload);
         Click("RunGame",Run);Click("StopGame",StopRun);
+        Click("PauseGame",delegate{TogglePause(true);});
         Click("PreviewFrame",delegate{if(worker!=null && haveFrame)worker.Send(new{cmd="preview"});});
         Click("BrowsePrompt",PickPrompt);Click("RefreshWindows",RefreshWindows);
         Click("SendGoal",delegate{SubmitGoal(Box("GoalInput").Text);});
@@ -199,7 +202,7 @@ internal sealed partial class Launcher {
             if(worker!=null){try{worker.Completion.Wait(550);}catch{}worker.Dispose();}
             EndTrackedSession();
             if(installer!=null)installer.Dispose();if(server!=null)server.Dispose();
-            if(hwnd!=IntPtr.Zero){Desktop.UnregisterHotKey(hwnd,1);Desktop.UnregisterHotKey(hwnd,2);}
+            ReleaseSessionHotkeys();
             hud.Close();
             try{Sync();}catch{}
             telemetry.FlushOnExit();
@@ -342,6 +345,11 @@ internal sealed partial class Launcher {
         Btn("CancelDownload").IsEnabled=transfer!=null;
         Btn("LoadModel").IsEnabled=free;Btn("UnloadModel").IsEnabled=server!=null && worker==null && !unloading;
         Btn("RunGame").IsEnabled=ready && worker==null && !savingRecording;Btn("StopGame").IsEnabled=worker!=null&&!stopPending;
+        Btn("RunGame").Visibility=worker==null?Visibility.Visible:Visibility.Collapsed;
+        var pause=Btn("PauseGame");
+        pause.Visibility=worker!=null?Visibility.Visible:Visibility.Collapsed;
+        pause.IsEnabled=worker!=null&&!stopPending;
+        pause.Content=manuallyPaused?"继续运行":"暂停接管";
         var warning=Get<TextBlock>("RunModelWarning");
         warning.Visibility=!ready && worker==null?Visibility.Visible:Visibility.Collapsed;
         if(warning.Visibility==Visibility.Visible){
@@ -474,7 +482,34 @@ internal sealed partial class Launcher {
             desiredVersion++;haveFrame=false;Btn("PreviewFrame").IsEnabled=false;
         }
         Box("GoalInput").Text=s;settings.goal=s;settings.Save();
-        Trace("你 · "+s);if(worker!=null)Stage("正在切换目标");else Text("LiveStage","目标已保存");
+        Trace("你 · "+s);if(worker==null)Text("LiveStage","目标已保存");else if(!manuallyPaused)Stage("正在切换目标");
+    }
+    void TogglePause(bool fromConsole){
+        if(worker==null || stopPending)return;
+        bool pause=!manuallyPaused;
+        if(!worker.Send(new{cmd="pause",active=pause}))return;
+        manuallyPaused=pause;
+        if(pause){
+            pauseVersion=++desiredVersion;haveFrame=false;
+            Text("LiveAction","");Stage("正在释放键鼠");
+        }else{
+            Stage("正在恢复");Status("会话运行中");
+            var target=Get<ComboBox>("TargetWindow").SelectedItem as Target;
+            if(fromConsole && !hud.IsComposing && target!=null && Desktop.BelongsTo(target.Handle,target.Pid)){
+                main.WindowState=WindowState.Minimized;Desktop.Focus(target.Handle);
+            }
+        }
+        Refresh();
+    }
+    void RegisterSessionHotkeys(){
+        if(!Desktop.RegisterHotKey(hwnd,2,0x4002,0x7b))throw new InvalidOperationException("Ctrl+F12 已被其他程序占用，请先释放停止快捷键。");
+        if(!Desktop.RegisterHotKey(hwnd,1,0x4003,0x20))throw new InvalidOperationException("Ctrl+Alt+Space 已被其他程序占用，请先释放聊天快捷键。");
+        if(!Desktop.RegisterHotKey(hwnd,3,0x4002,0x7A))
+            Trace("Ctrl+F11 已被其他程序占用，可在控制台点击「暂停接管」。");
+    }
+    void ReleaseSessionHotkeys(){
+        if(hwnd==IntPtr.Zero)return;
+        foreach(var id in new[]{1,2,3})Desktop.UnregisterHotKey(hwnd,id);
     }
     async void Run(){
         if(!ready || worker!=null || savingRecording)return;Child child=null;
@@ -485,9 +520,8 @@ internal sealed partial class Launcher {
             if(String.IsNullOrWhiteSpace(Box("GoalInput").Text))throw new InvalidOperationException("请填写本次目标。");
             var live=Desktop.Windows().FirstOrDefault(t=>t.Handle==target.Handle&&t.Pid==target.Pid);
             if(live==null)throw new InvalidOperationException("目标窗口已关闭，请刷新列表。");
-            if(!Desktop.RegisterHotKey(hwnd,2,0x4002,0x7b))throw new InvalidOperationException("Ctrl+F12 已被其他程序占用，请先释放停止快捷键。");
-            if(!Desktop.RegisterHotKey(hwnd,1,0x4003,0x20))throw new InvalidOperationException("Ctrl+Alt+Space 已被其他程序占用，请先释放聊天快捷键。");
-            lastVersion=0;desiredVersion=1;workerTail="";stopPending=false;haveFrame=false;
+            RegisterSessionHotkeys();
+            lastVersion=0;desiredVersion=1;pauseVersion=0;manuallyPaused=false;workerTail="";stopPending=false;haveFrame=false;
             latency.Clear();Text("LiveLatency","");
             var a="-u -X utf8 "+Child.Quote(Storage.Tool("session.py"))+" --hwnd "+target.Handle.ToInt64()+" --pid "+target.Pid+" --port "+port;
             child=new Child(Storage.ClientPython(settings.runtime),a,Path.Combine(settings.runtime,"client"),
@@ -508,8 +542,8 @@ internal sealed partial class Launcher {
         finally{
             if(recording!=null && sessionRecording)StopRecording();
             if(child!=null)child.Dispose();EndTrackedSession();worker=null;stopPending=false;haveFrame=false;
-            if(hwnd!=IntPtr.Zero){Desktop.UnregisterHotKey(hwnd,1);Desktop.UnregisterHotKey(hwnd,2);}
-            if(!closing){hud.EndCompose();hud.Hide();if(child!=null){main.WindowState=WindowState.Normal;main.Activate();Status(ready?"模型已就绪":"服务已停止");Trace("会话已结束");}Refresh();}
+            manuallyPaused=false;sessionFolder=null;ReleaseSessionHotkeys();
+            if(!closing){hud.EndCompose();hud.Hide();hud.Attach(IntPtr.Zero);if(child!=null){main.WindowState=WindowState.Normal;main.Activate();Status(ready?"模型已就绪":"服务已停止");Trace("会话已结束");}Refresh();}
         }
     }
     void EndTrackedSession(){
@@ -522,6 +556,12 @@ internal sealed partial class Launcher {
         if(m==null||!m.ContainsKey("event"))return;
         string type=(string)m["event"];
         if(type=="journalError"){Fail("会话日志写入失败 · "+Convert.ToString(m["detail"]));return;}
+        if(type=="paused"){
+            if(!stopPending && manuallyPaused && Convert.ToInt32(m["version"])==pauseVersion){
+                Stage("已暂停 · 手动接管");Status("会话已暂停");Trace("手动接管 · Ctrl+F11 继续");
+            }
+            return;
+        }
         if(type=="inputsReleased"){if(!stopPending)hud.InputsReleased(Convert.ToInt32(m["request"]));return;}
         if(type=="api"){
             int status;long duration;
@@ -548,9 +588,9 @@ internal sealed partial class Launcher {
             }catch(Exception ex){Fail(ex.Message);}
             return;
         }
-        if(type=="stage"){if(!stopPending)Stage((string)m["value"]);return;}
+        if(type=="stage"){if(!stopPending && !manuallyPaused)Stage((string)m["value"]);return;}
         if(m.ContainsKey("version") && Convert.ToInt32(m["version"])<desiredVersion)return;
-        if(type=="accepted"){Stage("正在切换目标");return;}
+        if(type=="accepted"){if(!manuallyPaused)Stage("正在切换目标");return;}
         if(type=="applied"){lastVersion=Convert.ToInt32(m["version"]);hud.SetGoal((string)m["goal"]);hud.ResetThought();Text("LiveThought","等待新目标的模型输出…");Trace("目标生效 · "+(string)m["goal"]);return;}
         if(type=="error"||type=="stopped"){
             if(type=="error")telemetry.WorkerError();
@@ -573,6 +613,7 @@ internal sealed partial class Launcher {
     IntPtr Messages(IntPtr h,int msg,IntPtr w,IntPtr l,ref bool handled){
         if(msg==0x0312 && worker!=null){
             if(w.ToInt32()==2){StopRun();handled=true;}
+            if(w.ToInt32()==3){TogglePause(false);handled=true;}
             if(w.ToInt32()==1&&!stopPending){try{hud.ToggleCompose();}catch(Exception ex){Stage(ex.Message);}handled=true;}
         }
         return IntPtr.Zero;
