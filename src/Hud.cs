@@ -12,6 +12,7 @@ using Forms=System.Windows.Forms;
 namespace Lumine {
 internal sealed class Hud : Window {
     readonly TextBlock phase,reason,action,heading,hint,metrics,previousGoal;
+    readonly TextBlock recordingBadge;
     readonly Border composer;
     readonly TextBox nativeInput;
     readonly Button sendButton;
@@ -49,6 +50,8 @@ internal sealed class Hud : Window {
         AllowsTransparency=true;FontFamily=new FontFamily("Segoe UI, Microsoft YaHei UI");Background=PassiveSurface;
         var stack=new StackPanel{Margin=new Thickness(17,12,17,12)};
         var top=new DockPanel();var lamp=new Border{Width=7,Height=7,CornerRadius=new CornerRadius(4),Background=B("#FFCF63"),Margin=new Thickness(0,0,8,0),VerticalAlignment=VerticalAlignment.Center};
+        recordingBadge=Label("● REC",12,"#FFAC96",true);recordingBadge.Visibility=Visibility.Collapsed;
+        DockPanel.SetDock(recordingBadge,Dock.Right);top.Children.Add(recordingBadge);
         top.Children.Add(lamp);top.Children.Add(Label("Lumine 2",13,"#FFDA80",true));stack.Children.Add(top);
         phase=Label("连接模型",18,"#F0F4FA",true);stack.Children.Add(phase);
         metrics=Label("",14,"#FFDA80");metrics.Visibility=Visibility.Collapsed;stack.Children.Add(metrics);
@@ -158,11 +161,17 @@ internal sealed class Hud : Window {
         Desktop.SetWindowPos(handle,new IntPtr(-1),x,y,0,0,0x15);
     }
     public void Stage(string s){phase.Text=s;}
+    public void SetRecording(bool active){recordingBadge.Visibility=active?Visibility.Visible:Visibility.Collapsed;}
     public void Result(string thought,string keys,int ms){
         if(!String.IsNullOrWhiteSpace(thought)) reason.Text=thought;
         action.Text=keys;inferenceMs=ms;RefreshMetrics();
     }
     public void ResetThought(){reason.Text="等待新目标的模型输出…";action.Text="";inferenceMs=-1;RefreshMetrics();}
+    internal bool VisibleForRecording(IntPtr game){return target==game && IsVisible && Opacity>0 && ActualWidth>0 && ActualHeight>0;}
+    internal string RecordingContent(){
+        return String.Join("\n",phase.Text,metrics.Text,metrics.Visibility.ToString(),recordingBadge.Visibility.ToString(),reason.Text,action.Text,
+            IsComposing.ToString(),IsComposing?previousGoal.Text:"",IsComposing?nativeInput.Text:"",hint.Text);
+    }
     void StartKeyboard(){
         if(target==IntPtr.Zero || keyboard!=IntPtr.Zero)return;
         callback=KeyHook;

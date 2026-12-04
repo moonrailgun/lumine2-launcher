@@ -133,7 +133,7 @@ internal sealed class Launcher {
         Click("NavSettings",delegate{Nav("Settings");});
         Click("PickRuntime",delegate{Pick("RuntimePath");});Click("PickModel",delegate{Pick("ModelPath");});
         Click("Credits",delegate{
-            string notice=String.Join("\n\n",new[]{Storage.ReadResource("credits.txt"),Storage.ReadResource("Lumine-Apache-2.0.txt"),Storage.ReadResource("PresentMon-LICENSE.txt")});
+            string notice=String.Join("\n\n",new[]{Storage.ReadResource("credits.txt"),Storage.ReadResource("Lumine-Apache-2.0.txt"),Storage.ReadResource("PresentMon-LICENSE.txt"),Storage.ReadResource("ScreenRecorderLib-LICENSE.txt")});
             var credits=new Window{Title="Lumine 2 Launcher · 来源与许可",Width=660,Height=500,Owner=main,WindowStartupLocation=WindowStartupLocation.CenterOwner,
                 Content=new TextBox{Text=notice,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(18)}};
             AutomationProperties.SetAutomationId(credits,"CreditsWindow");

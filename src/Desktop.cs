@@ -17,6 +17,17 @@ internal static class Desktop {
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h,StringBuilder text,int count);
     [DllImport("user32")] static extern int GetWindowThreadProcessId(IntPtr h,out int pid);
+    internal static bool BelongsTo(IntPtr window,int expectedPid){
+        int pid;return window!=IntPtr.Zero && GetWindowThreadProcessId(window,out pid)!=0 && pid==expectedPid;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct Rect { public int left,top,right,bottom; }
+    [DllImport("dwmapi")] static extern int DwmGetWindowAttribute(IntPtr h,int key,out Rect bounds,int size);
+    [DllImport("user32")] static extern bool GetWindowRect(IntPtr h,out Rect bounds);
+    internal static System.Drawing.Rectangle Bounds(IntPtr window){
+        Rect r;
+        if(DwmGetWindowAttribute(window,9,out r,16)!=0 && !GetWindowRect(window,out r))return System.Drawing.Rectangle.Empty;
+        return System.Drawing.Rectangle.FromLTRB(r.left,r.top,r.right,r.bottom);
+    }
     [DllImport("user32")] internal static extern IntPtr GetForegroundWindow();
     [DllImport("user32")] internal static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32")] static extern bool AttachThreadInput(int from,int to,bool attach);
