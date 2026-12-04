@@ -12,6 +12,26 @@ spec=importlib.util.spec_from_file_location("launcher_session",Path(__file__).re
 s=importlib.util.module_from_spec(spec);spec.loader.exec_module(s)
 
 class GuardTests(unittest.TestCase):
+    def test_running_stage_stays_stable_across_fast_frames_and_reports_a_slow_reply(self):
+        controls=s.Controls("test")
+        stages=[]; results=[]
+        def emit(event,**data):
+            if event=="stage": stages.append(data["value"])
+            if event=="result":
+                results.append(data["step"])
+                if len(results)==5: controls.stop.set()
+        def reply(client,system,frame,index,version,ctrl):
+            time.sleep(.12 if index==3 else .002)
+            return version,"",[((0,0,0),[])],2
+        with mock.patch.object(s.win32gui,"IsWindow",return_value=True), mock.patch.object(s.win32process,"GetWindowThreadProcessId",return_value=(3,4)), \
+             mock.patch.object(s,"SessionClient") as client, mock.patch.object(s,"WindowGame") as game, \
+             mock.patch.object(s,"infer",side_effect=reply), mock.patch.object(s,"emit",side_effect=emit), mock.patch.object(s,"SLOW_REPLY_SECONDS",.05,create=True):
+            client.return_value.__enter__.return_value.health.return_value={"reasoning":False}
+            game.return_value.focused.return_value=True
+            s.run(mock.Mock(port=8000,hwnd=3,pid=4),{"preset":"genshin_impact_cn"},controls)
+        self.assertEqual(results,[1,2,3,4,5])
+        self.assertEqual(stages,["正在处理目标画面","运行中","等待模型回复","运行中"])
+
     def test_all_six_presets_build_in_both_modes(self):
         presets=("genshin_impact","cyberpunk_2077","spider_man_2")
         for game in presets:

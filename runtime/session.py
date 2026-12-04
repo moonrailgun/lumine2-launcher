@@ -24,6 +24,7 @@ from lumine2_client.model.inference import process_frame
 wire = sys.stdout
 sys.stdout = sys.stderr
 write_lock = threading.Lock()
+SLOW_REPLY_SECONDS = 2.0
 
 
 def emit(event, **data):
@@ -280,12 +281,19 @@ def run(args, initial, controls):
                 ready_action = None
                 had_focus = None
                 errors = 0
+                last_stage = None
+                def stage(value):
+                    nonlocal last_stage
+                    if value != last_stage:
+                        emit("stage", value=value)
+                        last_stage = value
+
                 while not controls.stop.is_set():
                     focused = game.focused()
                     if not focused:
                         game._execute_no_op_action()
+                        stage("等待目标窗口获得焦点")
                         if had_focus is not False:
-                            emit("stage", value="等待目标窗口获得焦点")
                             ready_action = None
                         had_focus = False
                         # A pre-switch observation can no longer drive input.
@@ -303,6 +311,8 @@ def run(args, initial, controls):
                         with contextlib.suppress(Exception):
                             future.result()
                         future = None
+                    if had_focus is False:
+                        stage("正在处理目标画面")
                     had_focus = True
                     version, goal = controls.snapshot()
                     if current != version:
@@ -320,8 +330,11 @@ def run(args, initial, controls):
                         current = version
                         errors = 0
                         emit("applied", goal=goal, version=current)
+                        stage("正在处理目标画面")
                     if future is not None:
                         if not future.done():
+                            if time.monotonic() - sent_at >= SLOW_REPLY_SECONDS:
+                                stage("等待模型回复")
                             controls.stop.wait(0.008)
                             continue
                         try:
@@ -330,7 +343,7 @@ def run(args, initial, controls):
                             errors += 1
                             if errors >= 3:
                                 raise
-                            emit("stage", value=f"重试推理（{errors}/3） · {exc}")
+                            stage(f"重试推理（{errors}/3） · {exc}")
                             future = None
                             controls.stop.wait(0.3 * errors)
                             continue
@@ -339,19 +352,18 @@ def run(args, initial, controls):
                             continue
                         errors = 0
                         ready_action = actions
+                        stage("运行中")
                         emit("result", thought=thought, action=summarize(actions), ms=ms,
                              step=seq, version=result_version)
-                    emit("stage", value="采集窗口")
                     frame = game.observation()
                     if not game.focused() or current != controls.snapshot()[0]:
                         ready_action = None
                         continue
                     seq += 1
-                    emit("stage", value="模型推理")
+                    sent_at = time.monotonic()
                     future = pool.submit(infer, client, system, frame, seq, current, controls)
                     if ready_action is not None:
                         game.batch_version = current
-                        emit("stage", value="执行动作 · 同时推理下一帧")
                         try:
                             def keep_inputs():
                                 if (not future.done() or future.exception() is not None or
@@ -363,9 +375,6 @@ def run(args, initial, controls):
                             had_focus = False
                         finally:
                             ready_action = None
-                        # A pipeline boundary is also a useful status when inference is late.
-                        if not future.done():
-                            emit("stage", value="等待模型回复")
 
 
 def main():
