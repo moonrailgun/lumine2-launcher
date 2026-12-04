@@ -9,7 +9,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build the portable executable
+      - name: Build and check the portable ZIP
         shell: powershell
         env:
           LUMINE_TIANJI_APPLICATION_ID: ${{ vars.LUMINE_TIANJI_APPLICATION_ID }}
@@ -26,10 +26,10 @@ jobs:
           if ($LASTEXITCODE) { throw 'Diagnostics check failed' }
           & "$env:RUNNER_TEMP\Checks.exe" frame-samples
           if ($LASTEXITCODE) { throw 'Game frame sampling check failed' }
-      - name: Publish executable as a stable release
+      - name: Publish the portable ZIP as a stable release
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create $env:GITHUB_REF_NAME dist/Lumine2Launcher-Windows-x64.zip dist/Lumine2Launcher/Lumine2Launcher.exe --verify-tag --title $env:GITHUB_REF_NAME --generate-notes
+          gh release create $env:GITHUB_REF_NAME dist/Lumine2Launcher-Windows-x64.zip --verify-tag --title $env:GITHUB_REF_NAME --generate-notes
           if ($LASTEXITCODE) { throw 'Release publication failed' }
