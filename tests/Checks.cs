@@ -145,8 +145,28 @@ internal static class Checks {
                 CheckOverlayShortcut(true);break;
             case "record-window":
                 RecordWindow(a[1],a[2],Int32.Parse(a[3]),Int32.Parse(a[4]));break;
+            case "record-background":
+                var captureTarget=new Target{Handle=new IntPtr(Int64.Parse(a[1])),Pid=Int32.Parse(a[2])};
+                Desktop.SetProcessDpiAwarenessContext(new IntPtr(-4));
+                var hiddenHud=new Hud(s=>{},(edit,request)=>{});
+                if(a.Length>4 && a[4]=="session"){
+                    hiddenHud.Attach(captureTarget.Handle);
+                    hiddenHud.Stage("录像验收 · 手动接管");
+                    hiddenHud.Result("已暂停，等待玩家继续。","等待",73);
+                }
+                using(var clip=Recordings.Start(captureTarget,30,0,a[3])){
+                    var seconds=Stopwatch.StartNew();
+                    while(seconds.Elapsed.TotalSeconds<5 && !clip.Completion.IsCompleted){
+                        clip.UpdateOverlay(hiddenHud);
+                        Thread.Sleep(200);
+                    }
+                    clip.Stop();Require(clip.Completion.Wait(10000) && clip.Completion.Result==null,"background recording failed");
+                }
+                hiddenHud.Close();break;
             case "record-flow":
                 RecordingFlow(new IntPtr(Int64.Parse(a[1])),Int32.Parse(a[2]),a[3]);break;
+            case "record-settings":
+                CheckRecordingMigration();break;
             case "takeover-shortcut":
                 CheckTakeoverShortcut();break;
             case "echo-controls":
@@ -209,6 +229,22 @@ internal static class Checks {
         }
         w.Close();
     }
+    static void CheckRecordingMigration(){
+        string file=Path.Combine(Storage.Data,"settings.json");
+        Require(!File.Exists(file),"run this check in an empty portable directory");
+        Directory.CreateDirectory(Storage.Data);
+        try{
+            File.WriteAllText(file,"{\"recordingMbps\":16,\"recordingFps\":60,\"usageStatistics\":false}");
+            var migrated=Settings.Load();
+            Require(migrated.recordingMbps==0 && migrated.recordingFps==30 && !migrated.autoRecord && migrated.usageStatistics==false,"migrate old defaults");
+            migrated.recordingMbps=16;migrated.recordingFps=60;migrated.Save();
+            var explicitRate=Settings.Load();
+            Require(explicitRate.recordingMbps==16 && explicitRate.recordingFps==60,"keep explicit fixed rate after restart");
+            File.WriteAllText(file,"{\"recordingMbps\":8,\"recordingFps\":60,\"autoRecord\":true}");
+            var custom=Settings.Load();
+            Require(custom.recordingMbps==8 && custom.recordingFps==60 && custom.autoRecord,"keep custom legacy settings");
+        }finally{File.Delete(file);}
+    }
     static void RecordingFlow(IntPtr target,int port,string runtime){
         Desktop.SetProcessDpiAwarenessContext(new IntPtr(-4));
         SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
@@ -221,8 +257,9 @@ internal static class Checks {
         Action<string> click=id=>((Button)w.FindName(id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Func<string> status=()=>((TextBlock)w.FindName("RecordingState")).Text;
         w.Show();click("NavSettings");((CheckBox)w.FindName("AutoRecord")).IsChecked=true;
-        ((ComboBox)w.FindName("RecordingBitrate")).SelectedItem=16;
-        ((ComboBox)w.FindName("RecordingFps")).SelectedItem=60;
+        var quality=(ComboBox)w.FindName("RecordingBitrate");
+        var fps=(ComboBox)w.FindName("RecordingFps");
+        Require((int)quality.SelectedValue==0 && (int)fps.SelectedItem==30,"default OBS recording profile");
         click("NavConsole");click("RefreshWindows");var windowList=(ComboBox)w.FindName("TargetWindow");
         windowList.SelectedItem=windowList.Items.Cast<Target>().Single(t=>t.Handle==target);
         click("RunGame");
@@ -235,7 +272,7 @@ internal static class Checks {
             }
             if(phase==0 && clock.Elapsed.TotalSeconds>7 && status().StartsWith("录制中")){phase++;click("StopGame");}
             if(phase==1 && status()=="录像已保存"){
-                phase++;click("RecordGame");
+                phase++;quality.SelectedValue=16;fps.SelectedItem=60;click("RecordGame");
             }
             if(phase==2 && clock.Elapsed.TotalSeconds>12 && status().StartsWith("录制中")){
                 phase++;w.Close(); // Close must await MP4 finalization.

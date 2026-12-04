@@ -107,6 +107,12 @@ try {
 } finally {
     Close-Launcher
     foreach ($file in @($config,$exe)) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
+    $logDir=Join-Path $data 'logs/launcher'
+    if([IO.Directory]::Exists($logDir)){
+        foreach($entry in [IO.Directory]::GetFiles($logDir,'*.jsonl')){[IO.File]::Delete($entry)}
+        [IO.Directory]::Delete($logDir)
+        [IO.Directory]::Delete((Join-Path $data 'logs'))
+    }
     if ([IO.Directory]::Exists($data)) { [IO.Directory]::Delete($data) }
     [IO.Directory]::Delete($scratch)
 }
