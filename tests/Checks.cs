@@ -109,13 +109,12 @@ internal static class Checks {
                     new Uri("https://huggingface.co/"+catalog.repo+"/resolve/"+catalog.revision+"/"),observe,cancel.Token).GetAwaiter().GetResult();}
                 catch(OperationCanceledException){}
                 Require(cancel.IsCancellationRequested && observe.Done>=20*1024*1024,"large transfer did not cross a range boundary");break;
-            case "pinyin":
-                var ime=new Pinyin();
-                foreach(char c in "tingzhi")ime.Add(c);
-                Require(ime.Preview().Contains("停止")&&ime.Select(0)=="停止"&&ime.Letters=="","phrase selection");
-                foreach(char c in "shi")ime.Add(c);
-                string first=ime.Preview();ime.Next(1);Require(ime.Preview()!=first,"paging");
-                ime.Back();Require(ime.Letters=="sh","backspace");ime.Clear();break;
+            case "hud-input":
+                var inputHud=new Hud(s=>{},(editing,request)=>{});
+                var box=(TextBox)typeof(Hud).GetField("nativeInput",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(inputHud);
+                Require(System.Windows.Input.InputMethod.GetIsInputMethodEnabled(box) && box.AcceptsReturn && box.MaxLength==2048,"system IME and multi-line input");
+                Require(((SolidColorBrush)inputHud.Background).Color.A<=110 && ((SolidColorBrush)box.Background).Color.A<255,"translucent passive HUD and editor surfaces");
+                inputHud.Close();break;
             case "updates":
                 ServicesChecks.Update(a[1],a[2],a[3]);break;
             case "handoff":
@@ -134,12 +133,16 @@ internal static class Checks {
                 Desktop.SetProcessDpiAwarenessContext(new IntPtr(-4));
                 HudFixture(new IntPtr(Int64.Parse(a[1])));break;
             case "hud-window":
-                var overlay=new Hud(s=>{},()=>{});
+                var overlay=new Hud(s=>{},(editing,request)=>{});
                 var hwnd=new System.Windows.Interop.WindowInteropHelper(overlay).EnsureHandle();
                 uint affinity;int style=Desktop.GetWindowLong(hwnd,-20);
                 Require(GetWindowDisplayAffinity(hwnd,out affinity) && affinity==0x11,"HUD capture exclusion");
                 Require((style&0x080000A0)==0x080000A0,"HUD no-activate, tool-window and click-through styles");
                 overlay.Close();break;
+            case "hud-f8":
+                CheckOverlayShortcut();break;
+            case "hud-ime":
+                CheckOverlayShortcut(true);break;
             case "child-job":
                 CheckChild();break;
             case "job-fixture":
@@ -160,6 +163,88 @@ internal static class Checks {
     }
     static void Require(bool ok,string why){if(!ok)throw new Exception(why);}
     [DllImport("user32",SetLastError=true)] static extern bool GetWindowDisplayAffinity(IntPtr hwnd,out uint affinity);
+    [DllImport("user32")] static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr extra);
+    static byte SurfaceAlpha(Window window){
+        window.UpdateLayout();
+        var bitmap=new RenderTargetBitmap(16,16,96,96,PixelFormats.Pbgra32);
+        bitmap.Render(window);
+        var pixel=new byte[4];bitmap.CopyPixels(new Int32Rect(6,6,1,1),pixel,4,0);
+        return pixel[3];
+    }
+    static void CheckOverlayShortcut(bool checkInstalledIme=false){
+        var game=new Window{Title="Launcher shortcut test",Width=900,Height=600};
+        var other=new Window{Title="Launcher focus test",Width=200,Height=100};
+        string submitted=null;
+        Hud hud=null;
+        hud=new Hud(s=>submitted=s,(editing,request)=>{if(editing)hud.InputsReleased(request);});
+        var hook=typeof(Hud).GetMethod("KeyHook",BindingFlags.NonPublic|BindingFlags.Instance);
+        var packet=Marshal.AllocHGlobal(32);
+        try {
+            for(int i=0;i<32;i++)Marshal.WriteByte(packet,i,0);
+            Action<int,int> key=delegate(int vk,int flags){
+                Marshal.WriteInt32(packet,0,vk);Marshal.WriteInt32(packet,8,flags);
+                hook.Invoke(hud,new object[]{0,new IntPtr((flags&128)!=0?0x101:0x100),packet});
+            };
+            game.Show();game.Activate();
+            var target=new System.Windows.Interop.WindowInteropHelper(game).Handle;
+            Require(Desktop.GetForegroundWindow()==target,"test window needs focus");
+            hud.Attach(target);hud.Show();
+            var passiveAlpha=SurfaceAlpha(hud);
+            Require(hud.AllowsTransparency && passiveAlpha>=80 && passiveAlpha<=100,"passive HUD pixel alpha: "+passiveAlpha);
+            key(0x77,16);key(0x77,144);
+            Require(!hud.IsComposing,"model-generated F8 leaves HUD closed");
+            key(0x77,0);Require(hud.IsComposing,"F8 opens the editor");
+            var input=System.Windows.Input.Keyboard.FocusedElement as TextBox;
+            Require(input!=null && System.Windows.Input.InputMethod.GetIsInputMethodEnabled(input),"F8 focuses a Windows IME text box");
+            Require(hud.Width>=640 && input.ActualHeight>=70,"editor fits a multi-line goal");
+            var editingAlpha=SurfaceAlpha(hud);
+            Require(editingAlpha>=175 && editingAlpha<=198,"editor background pixel alpha: "+editingAlpha);
+            uint exclusion;
+            Require(GetWindowDisplayAffinity(new System.Windows.Interop.WindowInteropHelper(hud).Handle,out exclusion) && exclusion==0x11,"editor excluded from game capture");
+            key(0x77,0);key(0x77,128);Require(hud.IsComposing,"holding F8 opens only once");
+            if(checkInstalledIme){
+                // This interactive check uses the installed Chinese IME in our own test window.
+                var language=System.Windows.Input.InputLanguageManager.Current;
+                var before=language.CurrentInputLanguage;
+                try {
+                    language.CurrentInputLanguage=System.Globalization.CultureInfo.GetCultureInfo("zh-CN");
+                    var editorHandle=new System.Windows.Interop.WindowInteropHelper(hud).Handle;
+                    var keys=new byte[]{0x4e,0x49,0x48,0x41,0x4f,0x20,0x0d,0x0d};
+                    int index=0;bool lostFocus=false;
+                    var pump=new System.Windows.Threading.DispatcherFrame();
+                    var timer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(210)};
+                    timer.Tick+=delegate{
+                        if(submitted!=null || index==keys.Length){pump.Continue=false;return;}
+                        if(Desktop.GetForegroundWindow()!=editorHandle || !input.IsKeyboardFocused){lostFocus=true;pump.Continue=false;return;}
+                        byte vk=keys[index++];
+                        keybd_event(vk,0,0,UIntPtr.Zero);keybd_event(vk,0,2,UIntPtr.Zero);
+                    };
+                    timer.Start();
+                    try{System.Windows.Threading.Dispatcher.PushFrame(pump);}finally{timer.Stop();}
+                    Require(!lostFocus,"input is addressed to the test editor");
+                    Require(submitted!=null && System.Text.RegularExpressions.Regex.IsMatch(submitted,@"[\u4e00-\u9fff]"),
+                        "system IME commit: submitted="+submitted+" text="+input.Text+" editing="+hud.IsComposing+" lang="+language.CurrentInputLanguage);
+                    Console.WriteLine("IME committed: "+submitted);
+                    return;
+                }finally{language.CurrentInputLanguage=before;}
+            }
+            input.Text="丢弃这个草稿";
+            key(0x77,0);key(0x77,128);Require(!hud.IsComposing && submitted==null,"F8 cancels an unsent draft");
+            other.Show();other.Activate();
+            Require(Desktop.GetForegroundWindow()==new System.Windows.Interop.WindowInteropHelper(other).Handle,"second test window needs focus");
+            key(0x77,0);key(0x77,128);Require(!hud.IsComposing,"F8 outside the game leaves HUD closed");
+            game.Activate();
+            key(0x77,0);key(0x77,128);
+            input=(TextBox)System.Windows.Input.Keyboard.FocusedElement;
+            input.SelectedText="向左，寻找宝箱";
+            var enter=new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,PresentationSource.FromVisual(input),0,System.Windows.Input.Key.Return);
+            enter.RoutedEvent=System.Windows.Input.Keyboard.PreviewKeyDownEvent;
+            input.RaiseEvent(enter);
+            hud.Dispatcher.Invoke(new Action(delegate{}),System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Require(!hud.IsComposing && submitted=="向左，寻找宝箱","Enter submits the committed Unicode goal");
+            Require(Desktop.GetForegroundWindow()==target,"sending returns focus to the game");
+        } finally {hud.Close();other.Close();game.Close();Marshal.FreeHGlobal(packet);}
+    }
     static void CheckChild(){
         var announced=new TaskCompletionSource<int>();
         using(var child=new Child(Assembly.GetExecutingAssembly().Location,"job-fixture "+Child.Quote("荧 \"test\"\\"),
@@ -176,33 +261,27 @@ internal static class Checks {
         Console.InputEncoding=new UTF8Encoding(false);Console.OutputEncoding=new UTF8Encoding(false);
         var app=new Application{ShutdownMode=ShutdownMode.OnMainWindowClose};
         Action<object> publish=o=>{Console.WriteLine(Storage.Json.Serialize(o));Console.Out.Flush();};
-        var hud=new Hud(s=>publish(new{kind="goal",text=s}),()=>publish(new{kind="stop"}));
+        var hud=new Hud(s=>publish(new{kind="goal",text=s}),(editing,request)=>publish(new{kind="editorFocus",active=editing,request=request}));
         app.MainWindow=hud;hud.Attach(target);hud.Show();
         publish(new{kind="shown",hwnd=new System.Windows.Interop.WindowInteropHelper(hud).Handle.ToInt64()});
-        var hook=typeof(Hud).GetMethod("KeyHook",BindingFlags.NonPublic|BindingFlags.Instance);
         Task.Run(delegate{
             string line;
             while((line=Console.ReadLine())!=null){
                 var cmd=Storage.Json.Deserialize<Dictionary<string,object>>(line);
                 hud.Dispatcher.Invoke(new Action(delegate{
                     string kind=(string)cmd["cmd"];
-                    if(kind=="compose"){hud.ToggleCompose();publish(new{kind="editing",on=hud.IsComposing});}
+                    if(kind=="compose")hud.ToggleCompose();
+                    if(kind=="released"){hud.InputsReleased(Convert.ToInt32(cmd["request"]));publish(new{kind="editing",on=hud.IsComposing});}
                     if(kind=="stage")hud.Stage((string)cmd["value"]);
                     if(kind=="result")hud.Result((string)cmd["thought"],(string)cmd["action"],Convert.ToInt32(cmd["ms"]));
-                    if(kind=="keys"){
-                        // Deliver test events to our own hook callback only. There
-                        // is no physical keyboard or desktop-level keyboard replay.
-                        var buffer=Marshal.AllocHGlobal(32);
-                        try {
-                            foreach(char c in (string)cmd["value"]){
-                                int key=c=='\n'?13:Char.ToUpperInvariant(c);
-                                for(int i=0;i<32;i++)Marshal.WriteByte(buffer,i,0);
-                                Marshal.WriteInt32(buffer,key);
-                                hook.Invoke(hud,new object[]{0,new IntPtr(0x100),buffer});
-                                // Enter ends capture; do not send its release to an unhooked handler.
-                                if(hud.IsComposing){Marshal.WriteInt32(buffer,8,128);hook.Invoke(hud,new object[]{0,new IntPtr(0x101),buffer});}
-                            }
-                        }finally{Marshal.FreeHGlobal(buffer);}
+                    if(kind=="text" || kind=="enter"){
+                        var input=System.Windows.Input.Keyboard.FocusedElement as TextBox;
+                        if(!hud.IsComposing || input==null){publish(new{kind="error",detail="native HUD textbox did not receive focus",composing=hud.IsComposing,focus=Convert.ToString(System.Windows.Input.Keyboard.FocusedElement)});return;}
+                        if(kind=="text"){input.SelectedText=(string)cmd["value"];publish(new{kind="draft",value=input.Text});}
+                        else{
+                            if(Desktop.GetForegroundWindow()!=new System.Windows.Interop.WindowInteropHelper(hud).Handle){publish(new{kind="error",detail="fixture lacks foreground"});return;}
+                            keybd_event(0x0d,0,0,UIntPtr.Zero);keybd_event(0x0d,0,2,UIntPtr.Zero);
+                        }
                     }
                     if(kind=="close")hud.Close();
                 }));

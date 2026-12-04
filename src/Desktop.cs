@@ -19,6 +19,8 @@ internal static class Desktop {
     [DllImport("user32")] static extern int GetWindowThreadProcessId(IntPtr h,out int pid);
     [DllImport("user32")] internal static extern IntPtr GetForegroundWindow();
     [DllImport("user32")] internal static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32")] static extern bool AttachThreadInput(int from,int to,bool attach);
+    [DllImport("kernel32")] static extern int GetCurrentThreadId();
     [DllImport("user32")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32")] static extern bool ShowWindow(IntPtr h,int cmd);
     [DllImport("user32")] internal static extern int GetWindowLong(IntPtr h,int index);
@@ -50,6 +52,16 @@ internal static class Desktop {
         return items;
     }
     public static void Focus(IntPtr h){if(IsIconic(h))ShowWindow(h,9);SetForegroundWindow(h);}
+    public static bool TransferFocus(IntPtr current,IntPtr next){
+        var foreground=GetForegroundWindow();
+        if(foreground!=current)return foreground==next;
+        if(SetForegroundWindow(next))return true;
+        int pid;int ours=GetCurrentThreadId(),other=GetWindowThreadProcessId(current,out pid);
+        if(other==ours)other=GetWindowThreadProcessId(next,out pid);
+        if(other==0 || other==ours || !AttachThreadInput(ours,other,true))return false;
+        try{return GetForegroundWindow()==current && SetForegroundWindow(next);}
+        finally{AttachThreadInput(ours,other,false);}
+    }
     public static void Decorate(IntPtr h,bool dark=false) {
         int on=dark?1:0,round=2;
         DwmSetWindowAttribute(h,20,ref on,4);

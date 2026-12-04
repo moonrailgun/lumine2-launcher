@@ -93,6 +93,8 @@ class Controls:
     def __init__(self, goal):
         self.lock = threading.RLock()
         self.stop = threading.Event()
+        self.editing = threading.Event()
+        self.edit_request = 0
         self.goal = goal
         self.version = 1
         self.last_frame = None
@@ -107,6 +109,13 @@ class Controls:
                 command = json.loads(line)
                 if command.get("cmd") == "stop":
                     break
+                if command.get("cmd") == "editing":
+                    with self.lock:
+                        if command["active"]:
+                            self.edit_request = command["request"]
+                            self.editing.set()
+                        else:
+                            self.editing.clear()
                 if command.get("cmd") == "preview":
                     with self.lock:
                         frame = self.last_frame
@@ -169,7 +178,8 @@ class WindowGame(GeneralGameEnv):
     def focused(self):
         if not self.valid():
             raise EndSession("目标窗口已关闭")
-        return not win32gui.IsIconic(self.target) and win32gui.GetForegroundWindow() == self.target
+        return (not self.controls.editing.is_set() and not win32gui.IsIconic(self.target)
+                and win32gui.GetForegroundWindow() == self.target)
 
     def _assert_game_focus(self):
         if not self.focused() or self.controls.snapshot()[0] != self.batch_version:
@@ -280,6 +290,7 @@ def run(args, initial, controls):
                 future = None
                 ready_action = None
                 had_focus = None
+                released_request = None
                 errors = 0
                 last_stage = None
                 def stage(value):
@@ -292,7 +303,11 @@ def run(args, initial, controls):
                     focused = game.focused()
                     if not focused:
                         game._execute_no_op_action()
-                        stage("等待目标窗口获得焦点")
+                        with controls.lock:
+                            if controls.editing.is_set() and released_request != controls.edit_request:
+                                released_request = controls.edit_request
+                                emit("inputsReleased", request=released_request)
+                        stage("编辑目标，操作已暂停" if controls.editing.is_set() else "等待目标窗口获得焦点")
                         if had_focus is not False:
                             ready_action = None
                         had_focus = False

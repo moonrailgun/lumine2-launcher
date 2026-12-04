@@ -292,7 +292,7 @@
         <Button x:Name="BrowsePrompt" Style="{StaticResource Quiet}" HorizontalAlignment="Left" ToolTip="选择游戏动作或玩法描述的文本文件" Content="选择提示词…"/>
         <Button Grid.Column="1" x:Name="SendGoal" Style="{StaticResource Primary}" Content="更新目标" Height="36" Padding="16,0"/>
        </Grid>
-       <TextBlock Margin="1,14,0,0" Style="{StaticResource Note}" Text="游戏中按 Ctrl+Alt+Space 修改目标，发送前会继续执行当前目标。"/>
+       <TextBlock Margin="1,14,0,0" Style="{StaticResource Note}" Text="F8 或 Ctrl+Alt+Space 打开输入框。编辑时暂停操作，Enter 发送。"/>
       </StackPanel>
 
       <StackPanel Grid.Column="2" x:Name="LivePanel">

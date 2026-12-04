@@ -81,6 +81,15 @@ class GuardTests(unittest.TestCase):
             with self.assertRaises(s.InterruptedBatch):g.step([((0,0,0),["w"])])
             key.assert_not_called()
 
+    def test_edit_pause_blocks_input_while_game_still_has_focus(self):
+        controls,game=self.make_game()
+        with mock.patch.object(game,"valid",return_value=True),mock.patch.object(s.win32gui,"GetForegroundWindow",return_value=123),mock.patch.object(s.win32gui,"IsIconic",return_value=False):
+            self.assertTrue(game.focused())
+            controls.editing.set()
+            with self.assertRaises(s.InterruptedBatch):game._assert_game_focus()
+            controls.editing.clear()
+            game._assert_game_focus()
+
     def test_goal_cutover_and_release(self):
         c,g=self.make_game()
         pressed=threading.Event()

@@ -109,7 +109,10 @@ internal sealed class Launcher {
                 bitmap.StreamSource=stream;bitmap.EndInit();bitmap.Freeze();Get<Image>(pair[0]).Source=bitmap;
             }
         }
-        hud=new Hud(SubmitGoal,StopRun);
+        hud=new Hud(SubmitGoal,(editing,request)=>{
+            if(worker!=null && !stopPending && worker.Send(new{cmd="editing",active=editing,request=request}))return;
+            if(editing)hud.EndCompose();
+        });
         var fps=Get<CheckBox>("HudFps");var frameTime=Get<CheckBox>("HudFrameTime");var inference=Get<CheckBox>("HudInference");
         fps.IsChecked=settings.showGameFps;frameTime.IsChecked=settings.showFrameTime;inference.IsChecked=settings.showInferenceMs;
         hud.Configure(settings.showGameFps,settings.showFrameTime,settings.showInferenceMs);
@@ -129,7 +132,7 @@ internal sealed class Launcher {
         Click("NavConsole",delegate{Nav("Console");});Click("NavLibrary",delegate{Nav("Library");});Click("NavHistory",delegate{Nav("History");});
         Click("PickRuntime",delegate{Pick("RuntimePath");});Click("PickModel",delegate{Pick("ModelPath");});
         Click("Credits",delegate{
-            string notice=String.Join("\n\n",new[]{Storage.ReadResource("credits.txt"),Storage.ReadResource("Lumine-Apache-2.0.txt"),Storage.ReadResource("Unicode-license.txt"),Storage.ReadResource("PresentMon-LICENSE.txt")});
+            string notice=String.Join("\n\n",new[]{Storage.ReadResource("credits.txt"),Storage.ReadResource("Lumine-Apache-2.0.txt"),Storage.ReadResource("PresentMon-LICENSE.txt")});
             var credits=new Window{Title="Lumine 2 Launcher · 来源与许可",Width=660,Height=500,Owner=main,WindowStartupLocation=WindowStartupLocation.CenterOwner,
                 Content=new TextBox{Text=notice,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(18)}};
             AutomationProperties.SetAutomationId(credits,"CreditsWindow");
@@ -452,7 +455,7 @@ internal sealed class Launcher {
                 new Dictionary<string,string>{{"PYTHONPATH",Path.Combine(settings.runtime,"client")},{"NO_PROXY","127.0.0.1,localhost,::1"}});
             worker=child;
             child.Send(new{goal=settings.goal,preset=settings.preset=="custom"?"genshin_impact_cn":settings.preset,template=settings.preset=="custom"?settings.template:null});
-            hud.Attach(target.Handle,!settings.preset.EndsWith("_en",StringComparison.Ordinal),target.Pid);hud.ResetThought();hud.Show();
+            hud.Attach(target.Handle,target.Pid);hud.ResetThought();hud.Show();
             Text("LiveThought","等待模型输出…");Text("LiveAction","");Stage("连接目标窗口");Status("会话运行中");Refresh();
             Trace("启动会话 · "+target.Title);main.WindowState=WindowState.Minimized;Desktop.Focus(target.Handle);
             int code=await child.Completion;
@@ -473,6 +476,7 @@ internal sealed class Launcher {
         try{m=Storage.Json.Deserialize<Dictionary<string,object>>(line);}catch{return;}
         if(m==null||!m.ContainsKey("event"))return;
         string type=(string)m["event"];
+        if(type=="inputsReleased"){if(!stopPending)hud.InputsReleased(Convert.ToInt32(m["request"]));return;}
         if(type=="api"){
             int status;long duration;
             if(m.ContainsKey("method") && m.ContainsKey("path") && m.ContainsKey("status") && m.ContainsKey("duration") &&

@@ -98,9 +98,12 @@ class Endpoint(http.server.BaseHTTPRequestHandler):
         # magenta occluder would cover thousands of pixels in monitor capture.
         b,g,r=cv2.split(frame)
         magenta=np.count_nonzero((b>225)&(r>225)&(g<30))
-        overlay=np.count_nonzero((b>=81)&(b<=87)&(g>=37)&(g<=43)&(r>=27)&(r<=33))
         navy=np.count_nonzero((b>60)&(b<86)&(g>36)&(g<62)&(r>10)&(r<37))
-        assert magenta<40 and overlay<900 and navy>frame.shape[0]*frame.shape[1]*.28,(magenta,overlay,navy)
+        # The HUD overlaps this empty part of the arena. Even its translucent
+        # background would shift the decoded color beyond JPEG rounding.
+        under_hud=frame[240:280,810:900].astype(np.int16)
+        plain=np.max(np.abs(under_hud-np.array([72,48,23])),axis=2)<=3
+        assert magenta<40 and plain.mean()>.99 and navy>frame.shape[0]*frame.shape[1]*.28,(magenta,plain.mean(),navy)
         Endpoint.samples[hashlib.sha256(raw).hexdigest()]=len(raw)
         # Use the final instruction, independent of prompt-template language.
         changed=packet["messages"][0]["content"].strip().endswith("向左")
@@ -211,15 +214,32 @@ def execute(args):
         results(3)
         observed=[json.loads(l) for l in events_file.read_text().splitlines()] if events_file.exists() else []
         assert any(e["kind"]=="2" and e["vk"]==ord("W") for e in observed),[(e["kind"],e["vk"]) for e in observed[-10:]]
-        send(hud,dict(cmd="compose"));assert wait_event(h_events,"kind","editing")["on"]
-        send(hud,dict(cmd="keys",value="xiangzuo "))
-        before=len(events_file.read_text().splitlines());results(5)
+        send(hud,dict(cmd="compose"));pause=wait_event(h_events,"kind","editorFocus")
+        assert pause["active"]
+        send(worker,dict(cmd="editing",active=True,request=pause["request"]))
+        released=wait_event(w_events,"event","inputsReleased")
+        assert released["request"]==pause["request"]
+        send(hud,dict(cmd="released",request=released["request"]));assert wait_event(h_events,"kind","editing")["on"]
+        send(hud,dict(cmd="text",value="向左"))
+        assert wait_event(h_events,"kind","draft")["value"]=="向左"
+        time.sleep(.30)
+        before=len(events_file.read_text().splitlines())
+        time.sleep(.65)
         editing_events=[json.loads(l) for l in events_file.read_text().splitlines()[before:]]
-        assert any(e["kind"]=="2" and e["vk"]==ord("W") for e in editing_events) and not any(Endpoint.goals)
-        assert win32gui.GetForegroundWindow()==hwnd
-        send(hud,dict(cmd="keys",value="\n"));goal=wait_event(h_events,"kind","goal")["text"]
-        assert goal=="向左",goal
-        send(worker,dict(cmd="goal",text=goal));assert wait_event(w_events,"event","applied")["version"]==2
+        assert not any(e["kind"]=="2" for e in editing_events) and not any(Endpoint.goals)
+        foreground=win32gui.GetForegroundWindow()
+        assert foreground==hudhwnd,(foreground,win32gui.GetWindowText(foreground),hudhwnd)
+        send(hud,dict(cmd="enter"));goal=wait_event(h_events,"kind","goal")["text"]
+        assert goal=="向左"
+        wait_event(h_events,"kind","editorFocus")
+        # Activating a different process is queued on its UI thread.
+        for _ in range(40):
+            if win32gui.GetForegroundWindow()==hwnd:break
+            time.sleep(.025)
+        foreground=win32gui.GetForegroundWindow()
+        assert foreground==hwnd,(foreground,win32gui.GetWindowText(foreground),hwnd)
+        send(worker,dict(cmd="goal",text=goal));send(worker,dict(cmd="editing",active=False))
+        assert wait_event(w_events,"event","applied")["version"]==2
         results(4)
         changed_events=[json.loads(l) for l in events_file.read_text().splitlines()[before:]]
         assert Endpoint.goals[-1] and any(e["kind"]=="2" and e["vk"]==ord("A") for e in changed_events)
@@ -232,7 +252,7 @@ def execute(args):
             time.sleep(.05)
         else:raise AssertionError("stopping the session left a key pressed in the practice window")
         send(hud,dict(cmd="close"));assert hud.wait(8)==0
-        print("PASS real HWND capture, visible occluder excluded, HUD affinity, input during composition, submitted goal changes keys, exact model-frame preview, graceful stop")
+        print("PASS real HWND capture, visible occluder excluded, HUD affinity, game input paused during composition, submitted goal changes keys, exact model-frame preview, graceful stop")
     return 0
 
 if __name__=="__main__":

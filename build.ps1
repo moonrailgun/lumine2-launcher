@@ -24,7 +24,7 @@ $common = @('System','System.Core','System.Xaml','System.Web.Extensions','System
 $wpf = @('WindowsBase','PresentationCore','PresentationFramework')
 $refs = @($common | ForEach-Object { '/reference:' + (Join-Path $framework ($_ + '.dll')) })
 $refs += @($wpf | ForEach-Object { '/reference:' + (Join-Path $framework ('WPF/' + $_ + '.dll')) })
-$resources = @('assets/Main.xaml','assets/lumine-cover.jpg','assets/lumine-brand.png','assets/model.json','assets/pinyin.gz','assets/credits.txt','assets/Unicode-license.txt','assets/Lumine-Apache-2.0.txt','assets/PresentMon-LICENSE.txt','assets/presentmon-2.3.1-x64.gz','runtime/install.ps1','runtime/session.py') | ForEach-Object {
+$resources = @('assets/Main.xaml','assets/lumine-cover.jpg','assets/lumine-brand.png','assets/model.json','assets/credits.txt','assets/Lumine-Apache-2.0.txt','assets/PresentMon-LICENSE.txt','assets/presentmon-2.3.1-x64.gz','runtime/install.ps1','runtime/session.py') | ForEach-Object {
     '/resource:' + (Join-Path $PSScriptRoot $_) + ',' + [IO.Path]::GetFileName($_)
 }
 $files = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src') -Filter '*.cs' | ForEach-Object { $_.FullName })

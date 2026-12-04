@@ -1,61 +1,81 @@
 using System;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Forms=System.Windows.Forms;
 
 namespace Lumine {
 internal sealed class Hud : Window {
-    readonly TextBlock phase,reason,action,heading,editor,hint,metrics,previousGoal;
+    readonly TextBlock phase,reason,action,heading,hint,metrics,previousGoal;
     readonly Border composer;
+    readonly TextBox nativeInput;
+    readonly Button sendButton;
+    bool imeComposing;
     readonly StackPanel modelOutput;
-    readonly StringBuilder draft=new StringBuilder();
     IntPtr handle,keyboard,target;
     HookFn callback;
     readonly Action<string> submit;
-    readonly Action emergency;
-    readonly bool[] held=new bool[256];
-    readonly Pinyin pinyin=new Pinyin();
-    bool chinese=true;
-    readonly byte[] keyState=new byte[256];
+    readonly Action<bool,int> editingChanged;
+    bool pausePending;
+    int editRequest;
     readonly DispatcherTimer anchor;
-    bool allSelected;
+    bool f8Down,f8Captured;
+    const int F8=0x77;
+    const string ShortcutHint="F8 / Ctrl+Alt+Space 更改目标   ·   Ctrl+F12 停止";
     bool showFps,showFrameTime,showInference;
     int inferenceMs=-1,gamePid;
     GameFrames frames;
     int lastX=Int32.MinValue,lastY=Int32.MinValue;
     static SolidColorBrush B(string color){return (SolidColorBrush)new BrushConverter().ConvertFromString(color);}
+    static readonly Brush PassiveSurface=B("#59141C32"), EditingSurface=B("#BA141C32");
+    static readonly System.Windows.Media.Effects.DropShadowEffect TextShadow=MakeTextShadow();
+    static System.Windows.Media.Effects.DropShadowEffect MakeTextShadow(){
+        var shadow=new System.Windows.Media.Effects.DropShadowEffect{Color=Colors.Black,Opacity=.95,BlurRadius=3,ShadowDepth=1};
+        shadow.Freeze();return shadow;
+    }
     static TextBlock Label(string text,int size,string color,bool bold=false) {
-        return new TextBlock{Text=text,FontSize=size,Foreground=B(color),FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal,
+        return new TextBlock{Text=text,FontSize=size,Foreground=B(color),Effect=TextShadow,FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal,
             TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,2,0,2),TextTrimming=TextTrimming.CharacterEllipsis};
     }
-    public Hud(Action<string> send,Action stop) {
-        submit=send;emergency=stop;
+    public Hud(Action<string> send,Action<bool,int> onEditingChanged) {
+        submit=send;editingChanged=onEditingChanged;
         Title="Lumine 2 · 运行悬浮层";WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;
-        ShowActivated=false;ShowInTaskbar=false;Topmost=true;Width=322;SizeToContent=SizeToContent.Height;
-        FontFamily=new FontFamily("Segoe UI, Microsoft YaHei UI");Background=B("#1E2854");
+        ShowActivated=false;ShowInTaskbar=false;Topmost=true;Width=410;SizeToContent=SizeToContent.Height;
+        AllowsTransparency=true;FontFamily=new FontFamily("Segoe UI, Microsoft YaHei UI");Background=PassiveSurface;
         var stack=new StackPanel{Margin=new Thickness(17,12,17,12)};
         var top=new DockPanel();var lamp=new Border{Width=7,Height=7,CornerRadius=new CornerRadius(4),Background=B("#FFCF63"),Margin=new Thickness(0,0,8,0),VerticalAlignment=VerticalAlignment.Center};
         top.Children.Add(lamp);top.Children.Add(Label("Lumine 2",13,"#FFDA80",true));stack.Children.Add(top);
-        phase=Label("连接模型",16,"#F0F4FA",true);stack.Children.Add(phase);
-        metrics=Label("",12,"#FFDA80");metrics.Visibility=Visibility.Collapsed;stack.Children.Add(metrics);
+        phase=Label("连接模型",18,"#F0F4FA",true);stack.Children.Add(phase);
+        metrics=Label("",14,"#FFDA80");metrics.Visibility=Visibility.Collapsed;stack.Children.Add(metrics);
         modelOutput=new StackPanel();stack.Children.Add(modelOutput);
         heading=Label("最近的模型思考",10,"#A4AEC0");heading.Margin=new Thickness(0,8,0,0);modelOutput.Children.Add(heading);
-        reason=Label("等待模型输出…",13,"#DCE2EC");reason.MaxHeight=82;modelOutput.Children.Add(reason);
-        action=Label("",11,"#8DADBA");modelOutput.Children.Add(action);
-        composer=new Border{Margin=new Thickness(0,9,0,2),Background=B("#202F40"),CornerRadius=new CornerRadius(5),Padding=new Thickness(9),Visibility=Visibility.Collapsed};
-        var editPanel=new StackPanel();composer.Child=editPanel;
-        editPanel.Children.Add(Label("修改游戏目标",16,"#FFDA80",true));
-        previousGoal=Label("",12,"#B7C5D6");previousGoal.MaxHeight=49;editPanel.Children.Add(previousGoal);
-        editor=Label("",15,"#F3F8FA");editor.MaxHeight=110;editPanel.Children.Add(editor);stack.Children.Add(composer);
-        hint=Label("Ctrl+Alt+Space 更改目标   ·   Ctrl+F12 停止",10,"#9BAAC0");stack.Children.Add(hint);
-        Content=new Border{BorderBrush=B("#38515A"),BorderThickness=new Thickness(1),Child=stack};
+        reason=Label("等待模型输出…",15,"#DCE2EC");reason.MaxHeight=102;modelOutput.Children.Add(reason);
+        action=Label("",13,"#B3C9D3");modelOutput.Children.Add(action);
+        composer=new Border{Margin=new Thickness(0,9,0,2),Padding=new Thickness(9),Visibility=Visibility.Collapsed};
+        var editPanel=new StackPanel();
+        composer.Child=new ScrollViewer{Content=editPanel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        editPanel.Children.Add(Label("修改游戏目标",21,"#FFDA80",true));
+        previousGoal=Label("",15,"#CFDBE4");previousGoal.MaxHeight=60;editPanel.Children.Add(previousGoal);
+        nativeInput=new TextBox{FontSize=19,MinHeight=90,MaxHeight=150,MaxLength=2048,TextWrapping=TextWrapping.Wrap,
+            AcceptsReturn=true,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Padding=new Thickness(10,7,10,7),
+            Margin=new Thickness(0,7,0,0),Foreground=B("#EDF4FA"),Background=B("#55202F40"),CaretBrush=Brushes.White};
+        System.Windows.Automation.AutomationProperties.SetName(nativeInput,"新目标");
+        InputMethod.SetIsInputMethodEnabled(nativeInput,true);
+        TextCompositionManager.AddPreviewTextInputStartHandler(nativeInput,TrackComposition);
+        TextCompositionManager.AddPreviewTextInputUpdateHandler(nativeInput,TrackComposition);
+        nativeInput.AddHandler(TextCompositionManager.PreviewTextInputEvent,new TextCompositionEventHandler(delegate{imeComposing=false;}),true);
+        nativeInput.PreviewKeyDown+=NativeKeyDown;
+        editPanel.Children.Add(nativeInput);
+        sendButton=new Button{Content="发送目标",Padding=new Thickness(16,5,16,5),Margin=new Thickness(0,8,0,0),
+            HorizontalAlignment=HorizontalAlignment.Right,FontSize=15};
+        sendButton.Click+=delegate{SubmitNative();};editPanel.Children.Add(sendButton);stack.Children.Add(composer);
+        hint=Label(ShortcutHint,10,"#9BAAC0");stack.Children.Add(hint);
+        Content=stack;
         SourceInitialized+=delegate {
             handle=new WindowInteropHelper(this).Handle;
             Desktop.SetWindowLong(handle,-20,Desktop.GetWindowLong(handle,-20)|0x08000000|0x80|0x20);
@@ -67,16 +87,25 @@ internal sealed class Hud : Window {
         anchor=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(600)};
         anchor.Tick+=delegate {if(IsVisible){Position();RefreshMetrics();}};
         SizeChanged+=delegate{if(IsVisible)Position();};
-        IsVisibleChanged+=delegate{if(IsVisible){lastX=Int32.MinValue;Position();anchor.Start();}else anchor.Stop();UpdateSampler();};
-        Closed+=delegate{EndCompose();anchor.Stop();StopSampler();};
+        Activated+=delegate{if(IsComposing)Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(FocusNativeEditor));};
+        IsVisibleChanged+=delegate{
+            if(IsVisible){StartKeyboard();lastX=Int32.MinValue;Position();anchor.Start();}
+            else {StopKeyboard();anchor.Stop();}
+            UpdateSampler();
+        };
+        Closed+=delegate{StopKeyboard();anchor.Stop();StopSampler();};
     }
     IntPtr Hook(IntPtr hwnd,int msg,IntPtr w,IntPtr l,ref bool handled) {
+        if(IsComposing){
+            if(msg==0x010E)imeComposing=false; // WM_IME_ENDCOMPOSITION
+            return IntPtr.Zero;
+        }
         if(msg==0x21){handled=true;return new IntPtr(3);}
         if(msg==0x84){handled=true;return new IntPtr(-1);}
         return IntPtr.Zero;
     }
-    public void Attach(IntPtr hwnd,bool useChinese=true,int pid=0){
-        StopSampler();target=hwnd;gamePid=pid;chinese=useChinese;inferenceMs=-1;SetGoal("");
+    public void Attach(IntPtr hwnd,int pid=0){
+        StopSampler();target=hwnd;gamePid=pid;inferenceMs=-1;SetGoal("");
         UpdateSampler();if(handle!=IntPtr.Zero)Position();
     }
     public void SetGoal(string goal){previousGoal.Text="当前目标  "+goal;}
@@ -96,7 +125,7 @@ internal sealed class Hud : Window {
         if(showFps)items.Add("FPS  "+(ms>0?(1000/ms).ToString("0"):missing));
         if(showFrameTime)items.Add("帧耗时  "+(ms>0?ms.ToString("0.0")+" ms":missing));
         if(showInference)items.Add("推理  "+(inferenceMs>=0?inferenceMs+" ms":"—"));
-        metrics.Text=String.Join("   ·   ",items);metrics.Visibility=items.Count>0?Visibility.Visible:Visibility.Collapsed;
+        metrics.Text=String.Join("   ·   ",items);metrics.Visibility=items.Count>0&&!IsComposing?Visibility.Visible:Visibility.Collapsed;
     }
     [StructLayout(LayoutKind.Sequential)] struct RectPx{public int left,top,right,bottom;}
     [StructLayout(LayoutKind.Sequential)] struct PointPx{public int x,y;}
@@ -108,14 +137,16 @@ internal sealed class Hud : Window {
         double scale=Math.Max(1,Desktop.GetDpiForWindow(handle)/96.0);
         var origin=new PointPx();RectPx bounds;
         if(target!=IntPtr.Zero){
-            if(Desktop.GetForegroundWindow()!=target || !GetClientRect(target,out bounds) || !ClientToScreen(target,ref origin)){
+            var foreground=Desktop.GetForegroundWindow();
+            if((foreground!=target && !(IsComposing && foreground==handle)) || !GetClientRect(target,out bounds) || !ClientToScreen(target,ref origin)){
                 if(IsComposing)EndCompose();Opacity=0;return;
             }
             area=System.Drawing.Rectangle.Intersect(area,new System.Drawing.Rectangle(origin.x,origin.y,bounds.right,bounds.bottom));
             if(area.Width<50||area.Height<50){Opacity=0;return;}
         }
         Opacity=1;
-        double desired=Math.Min(IsComposing?470:322,Math.Max(48,area.Width/scale-16));
+        double desired=Math.Min(IsComposing?740:410,Math.Max(48,area.Width/scale-16));
+        if(IsComposing)composer.MaxHeight=Math.Max(72,area.Height/scale-130);
         if(Width!=desired)Width=desired;
         int w=(int)Math.Ceiling(Width*scale),h=(int)Math.Ceiling(ActualHeight*scale),pad=(int)Math.Round(12*scale);
         int x=IsComposing?area.Left+(area.Width-w)/2:area.Right-w-pad;
@@ -132,88 +163,94 @@ internal sealed class Hud : Window {
         action.Text=keys;inferenceMs=ms;RefreshMetrics();
     }
     public void ResetThought(){reason.Text="等待新目标的模型输出…";action.Text="";inferenceMs=-1;RefreshMetrics();}
-    public bool IsComposing {get{return keyboard!=IntPtr.Zero;}}
-    public void ToggleCompose(){
-        if(IsComposing){EndCompose();return;}
-        if(target==IntPtr.Zero || Desktop.GetForegroundWindow()!=target) return;
+    void StartKeyboard(){
+        if(target==IntPtr.Zero || keyboard!=IntPtr.Zero)return;
         callback=KeyHook;
+        f8Down=GetAsyncKeyState(F8)<0;f8Captured=false;
         keyboard=SetWindowsHookEx(13,callback,GetModuleHandle(null),0);
-        if(keyboard==IntPtr.Zero) throw new Win32Exception();
-        draft.Clear();pinyin.Clear();Array.Clear(held,0,held.Length);Array.Clear(keyState,0,keyState.Length);allSelected=false;
-        modelOutput.Visibility=Visibility.Collapsed;composer.Visibility=Visibility.Visible;
-        DrawDraft();Position();
+        if(keyboard==IntPtr.Zero)throw new Win32Exception();
     }
-    void DrawDraft(){
-        var reading=pinyin.Preview();
-        editor.Text=(draft.Length==0 && reading.Length==0?"输入新目标…":draft.ToString()+"▏")+
-            (reading.Length==0?"":"\n"+reading);
-        hint.Text=reading.Length!=0?"空格或 1–5 选字   ← → 翻页   Enter 发送":
-            (chinese?"拼音":"English")+"  ·  Tab 切换   Ctrl+V 粘贴   Enter 发送   Esc 取消";
-        editor.Foreground=B(allSelected?"#77E1C6":"#F3F8FA");
+    void StopKeyboard(){
+        EndCompose();
+        if(keyboard!=IntPtr.Zero){UnhookWindowsHookEx(keyboard);keyboard=IntPtr.Zero;}
+        f8Down=false;f8Captured=false;
+    }
+    public bool IsComposing {get{return composer.Visibility==Visibility.Visible;}}
+    public void ToggleCompose(){
+        if(IsComposing || pausePending){EndCompose();return;}
+        if(!IsVisible || target==IntPtr.Zero || Desktop.GetForegroundWindow()!=target)return;
+        pausePending=true;editingChanged(true,++editRequest);
+    }
+    public void InputsReleased(int request){
+        if(!pausePending || request!=editRequest)return;
+        if(!IsVisible || Desktop.GetForegroundWindow()!=target){EndCompose();return;}
+        pausePending=false;
+        imeComposing=false;nativeInput.Clear();
+        modelOutput.Visibility=phase.Visibility=metrics.Visibility=Visibility.Collapsed;
+        Background=EditingSurface;composer.Visibility=Visibility.Visible;
+        hint.Text="编辑时已暂停操作   ·   Enter 发送   ·   Shift+Enter 换行   ·   F8 / Esc 取消";
+        Desktop.SetWindowLong(handle,-20,Desktop.GetWindowLong(handle,-20)&~(0x08000000|0x20));
+        Position();UpdateLayout();
+        FocusManager.SetFocusedElement(this,nativeInput);
+        if(Desktop.TransferFocus(target,handle))FocusNativeEditor();
+        else hint.Text="点击输入框开始输入   ·   Enter 发送   ·   F8 取消";
+    }
+    void FocusNativeEditor(){
+        if(IsComposing && Desktop.GetForegroundWindow()==handle){nativeInput.Focus();Keyboard.Focus(nativeInput);}
+    }
+    void TrackComposition(object sender,TextCompositionEventArgs e){
+        // Some IMEs start a session as soon as the editor gains focus, before any preedit text exists.
+        imeComposing=!String.IsNullOrEmpty(e.TextComposition.CompositionText)
+            || !String.IsNullOrEmpty(e.TextComposition.SystemCompositionText);
+    }
+    void NativeKeyDown(object sender,KeyEventArgs e){
+        if(imeComposing || e.Key==Key.ImeProcessed || e.Key==Key.DeadCharProcessed)return;
+        if(e.Key==Key.Enter && Keyboard.Modifiers==ModifierKeys.None){
+            e.Handled=true;if(!e.IsRepeat)SubmitNative();
+        }else if(e.Key==Key.Escape){e.Handled=true;EndCompose();}
+    }
+    void SubmitNative(){
+        var goal=nativeInput.Text.Trim();
+        if(goal.Length==0)return;
+        submit(goal);EndCompose();
     }
     public void EndCompose(){
-        if(keyboard!=IntPtr.Zero) {UnhookWindowsHookEx(keyboard);keyboard=IntPtr.Zero;}
-        modelOutput.Visibility=Visibility.Visible;composer.Visibility=Visibility.Collapsed;hint.Text="Ctrl+Alt+Space 更改目标   ·   Ctrl+F12 停止";
-    }
-    void Append(string s){
-        if(String.IsNullOrEmpty(s))return;
-        if(allSelected) draft.Clear();allSelected=false;
-        s=s.Replace("\r"," ").Replace("\n"," ");int remaining=2048-draft.Length;
-        draft.Append(s.Substring(0,Math.Min(s.Length,remaining)));DrawDraft();
+        if(pausePending){pausePending=false;editingChanged(false,editRequest);return;}
+        if(!IsComposing)return;
+        bool restore=Desktop.GetForegroundWindow()==handle;
+        imeComposing=false;
+        FocusManager.SetFocusedElement(this,null);
+        Desktop.SetWindowLong(handle,-20,Desktop.GetWindowLong(handle,-20)|0x08000000|0x20);
+        Background=PassiveSurface;composer.Visibility=Visibility.Collapsed;
+        modelOutput.Visibility=phase.Visibility=Visibility.Visible;hint.Text=ShortcutHint;
+        if(restore)Desktop.TransferFocus(handle,target);
+        editingChanged(false,editRequest);
+        RefreshMetrics();
     }
     IntPtr KeyHook(int code,IntPtr msg,IntPtr data) {
-        if(code<0 || !IsComposing)return CallNextHookEx(IntPtr.Zero,code,msg,data);
-        int flags=Marshal.ReadInt32(data,8),key=Marshal.ReadInt32(data);
-        // Leave all model-generated inputs in the game's input stream.
-        if((flags&0x10)!=0 || key<0 || key>255)return CallNextHookEx(IntPtr.Zero,code,msg,data);
-        if(Desktop.GetForegroundWindow()!=target) {EndCompose();return CallNextHookEx(IntPtr.Zero,code,msg,data);}
+        if(code<0 || keyboard==IntPtr.Zero || Marshal.ReadInt32(data)!=F8)
+            return CallNextHookEx(IntPtr.Zero,code,msg,data);
+        int flags=Marshal.ReadInt32(data,8);
+        if((flags&0x10)!=0)return CallNextHookEx(IntPtr.Zero,code,msg,data);
+        var foreground=Desktop.GetForegroundWindow();
+        bool focused=foreground==target || (IsComposing && foreground==handle);
         bool down=(flags&0x80)==0;
-        bool captured=held[key];
-        held[key]=down;keyState[key]=(byte)(down?128:0);
-        if(!down && !captured)return CallNextHookEx(IntPtr.Zero,code,msg,data);
-        bool ctrl=held[0x11]||held[0xa2]||held[0xa3];
-        bool shift=held[0x10]||held[0xa0]||held[0xa1];
-        keyState[16]=(byte)(shift?128:0);keyState[17]=(byte)(ctrl?128:0);keyState[20]=(byte)(GetKeyState(20)&1);
-        if(down) {
-            if(ctrl && key==0x7b){EndCompose();Dispatcher.BeginInvoke(emergency);}
-            else if(key==0x1b){if(pinyin.Letters.Length>0){pinyin.Clear();DrawDraft();}else EndCompose();}
-            else if(key==9){pinyin.Clear();chinese=!chinese;DrawDraft();}
-            else if(key==0x0d){
-                if(pinyin.Letters.Length>0){string spelling=pinyin.Letters;Append(pinyin.Select(0)??spelling);pinyin.Clear();}
-                var s=draft.ToString().Trim();
-                if(s.Length!=0){EndCompose();Dispatcher.BeginInvoke(new Action(delegate{submit(s);}));}
-            } else if(key==8){
-                if(pinyin.Letters.Length>0)pinyin.Back();
-                else if(allSelected)draft.Clear();
-                else if(draft.Length>0){int n=draft.Length;int count=n>=2&&Char.IsSurrogatePair(draft[n-2],draft[n-1])?2:1;draft.Length-=count;}
-                allSelected=false;DrawDraft();
-            } else if(ctrl && key==0x41){allSelected=true;DrawDraft();}
-            else if(ctrl && key==0x56){
-                Dispatcher.BeginInvoke(new Action(delegate{try{if(IsComposing && Clipboard.ContainsText())Append(Clipboard.GetText());}catch(ExternalException){}}));
-            } else if(!ctrl && chinese && key>=65 && key<=90){
-                pinyin.Add((char)('a'+key-65));DrawDraft();
-            } else if(!ctrl && chinese && pinyin.Letters.Length>0 && (key==32 || (key>=49 && key<=53))){
-                Append(pinyin.Select(key==32?0:key-49));DrawDraft();
-            } else if(!ctrl && chinese && pinyin.Letters.Length>0 && (key==37 || key==39)){
-                pinyin.Next(key==37?-1:1);DrawDraft();
-            } else if(!ctrl){
-                var s=new StringBuilder(16);int pid;
-                var layout=GetKeyboardLayout(GetWindowThreadProcessId(target,out pid));
-                int n=ToUnicodeEx((uint)key,(uint)Marshal.ReadInt32(data,4),keyState,s,s.Capacity,0,layout);
-                if(n>0 && s.Length>0 && !Char.IsControl(s[0])) Append(s.ToString());
-            }
+        if(!focused)f8Captured=false;
+        if(down && !f8Down){
+            f8Captured=focused && GetAsyncKeyState(0x10)>=0 && GetAsyncKeyState(0x11)>=0 && (flags&0x20)==0
+                && GetAsyncKeyState(0x5b)>=0 && GetAsyncKeyState(0x5c)>=0;
+            if(f8Captured)ToggleCompose();
         }
-        return new IntPtr(1);
+        f8Down=down;
+        if(f8Captured){if(!down)f8Captured=false;return new IntPtr(1);}
+        return CallNextHookEx(IntPtr.Zero,code,msg,data);
     }
     delegate IntPtr HookFn(int code,IntPtr msg,IntPtr ptr);
     [DllImport("user32",SetLastError=true)] static extern IntPtr SetWindowsHookEx(int type,HookFn cb,IntPtr module,int tid);
     [DllImport("user32")] static extern bool UnhookWindowsHookEx(IntPtr h);
     [DllImport("user32")] static extern IntPtr CallNextHookEx(IntPtr h,int code,IntPtr w,IntPtr l);
     [DllImport("kernel32",CharSet=CharSet.Unicode)] static extern IntPtr GetModuleHandle(string s);
-    [DllImport("user32")] static extern short GetKeyState(int k);
-    [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h,out int pid);
-    [DllImport("user32")] static extern IntPtr GetKeyboardLayout(uint id);
-    [DllImport("user32",CharSet=CharSet.Unicode)] static extern int ToUnicodeEx(uint code,uint scan,byte[] state,StringBuilder s,int max,uint f,IntPtr layout);
+    [DllImport("user32")] static extern short GetAsyncKeyState(int k);
 }
 }
 

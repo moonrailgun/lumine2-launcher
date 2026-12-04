@@ -18,7 +18,7 @@ jobs:
           $version = $env:GITHUB_REF_NAME.Substring(1)
           .\build.ps1 -Version $version -UpdateRepository $env:GITHUB_REPOSITORY
           .\build.ps1 -Version $version -UpdateRepository $env:GITHUB_REPOSITORY -TestHarness -Output "$env:RUNNER_TEMP\Checks.exe"
-          & "$env:RUNNER_TEMP\Checks.exe" pinyin
+          & "$env:RUNNER_TEMP\Checks.exe" hud-input
           if ($LASTEXITCODE) { throw 'Input check failed' }
           & "$env:RUNNER_TEMP\Checks.exe" child-job
           if ($LASTEXITCODE) { throw 'Process cleanup check failed' }
