@@ -143,6 +143,10 @@ internal static class Checks {
                 CheckOverlayShortcut();break;
             case "hud-ime":
                 CheckOverlayShortcut(true);break;
+            case "record-window":
+                RecordWindow(a[1],a[2],Int32.Parse(a[3]),Int32.Parse(a[4]));break;
+            case "record-flow":
+                RecordingFlow(new IntPtr(Int64.Parse(a[1])),Int32.Parse(a[2]),a[3]);break;
             case "child-job":
                 CheckChild();break;
             case "job-fixture":
@@ -162,6 +166,69 @@ internal static class Checks {
         }catch(Exception ex){Console.Error.WriteLine(ex.ToString());return 1;}
     }
     static void Require(bool ok,string why){if(!ok)throw new Exception(why);}
+    static void RecordingFlow(IntPtr target,int port,string runtime){
+        Desktop.SetProcessDpiAwarenessContext(new IntPtr(-4));
+        SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+        Window w;using(var stream=Storage.Resource("Main.xaml"))w=(Window)XamlReader.Load(stream);
+        var settings=Settings.Load();settings.runtime=runtime;settings.showGameFps=settings.showFrameTime=false;
+        var services=Services.Embedded();var owner=new Launcher(w,settings,services,new Telemetry(services,false));
+        var flags=BindingFlags.Instance|BindingFlags.NonPublic;
+        typeof(Launcher).GetField("port",flags).SetValue(owner,port);
+        typeof(Launcher).GetField("ready",flags).SetValue(owner,true);
+        Action<string> click=id=>((Button)w.FindName(id)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Func<string> status=()=>((TextBlock)w.FindName("RecordingState")).Text;
+        w.Show();click("NavSettings");((CheckBox)w.FindName("AutoRecord")).IsChecked=true;
+        ((ComboBox)w.FindName("RecordingBitrate")).SelectedItem=16;
+        ((ComboBox)w.FindName("RecordingFps")).SelectedItem=60;
+        click("NavConsole");click("RefreshWindows");var windowList=(ComboBox)w.FindName("TargetWindow");
+        windowList.SelectedItem=windowList.Items.Cast<Target>().Single(t=>t.Handle==target);
+        click("RunGame");
+        var pump=new System.Windows.Threading.DispatcherFrame();var clock=Stopwatch.StartNew();
+        var timer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(200)};
+        int phase=0;string error=null;
+        timer.Tick+=delegate{
+            if(status().StartsWith("录制失败") || clock.Elapsed.TotalSeconds>35){
+                error=status()+" / "+((TextBlock)w.FindName("LiveStage")).Text;pump.Continue=false;return;
+            }
+            if(phase==0 && clock.Elapsed.TotalSeconds>7 && status().StartsWith("录制中")){phase++;click("StopGame");}
+            if(phase==1 && status()=="录像已保存"){
+                phase++;click("RecordGame");
+            }
+            if(phase==2 && clock.Elapsed.TotalSeconds>12 && status().StartsWith("录制中")){
+                phase++;w.Close(); // Close must await MP4 finalization.
+            }
+        };
+        w.Closed+=delegate{pump.Continue=false;};
+        try{timer.Start();System.Windows.Threading.Dispatcher.PushFrame(pump);}
+        finally{timer.Stop();if(w.IsVisible)w.Close();}
+        Require(error==null && phase==3,"auto start/stop or manual recording on close failed: "+error);
+    }
+    static void RecordWindow(string path,string wav,int fps,int mbps){
+        Desktop.SetProcessDpiAwarenessContext(new IntPtr(-4));
+        var game=new Window{Title="Recording test arena",Width=960,Height=540,Background=Brushes.Teal};
+        var marker=new TextBlock{Text="Recording test arena",FontSize=30,Margin=new Thickness(30),Foreground=Brushes.White};
+        game.Content=marker;game.Show();game.Activate();
+        var window=new System.Windows.Interop.WindowInteropHelper(game).Handle;
+        var hud=new Hud(s=>{},(edit,request)=>{});hud.Attach(window);hud.Stage("录像测试");hud.Show();
+        using(var sound=new System.Media.SoundPlayer(wav))
+        using(var session=Recordings.Start(new Target{Pid=Process.GetCurrentProcess().Id,Handle=window},fps,mbps,path)){
+            var clock=Stopwatch.StartNew();var frame=new System.Windows.Threading.DispatcherFrame();
+            var timer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(100)};
+            sound.PlayLooping();
+            timer.Tick+=delegate{
+                double seconds=clock.Elapsed.TotalSeconds;
+                marker.Margin=new Thickness(20+(seconds*65)%250,30,0,0);
+                hud.Stage(seconds<3?"录像测试":"文字已经发生变化");session.UpdateOverlay(hud);
+                if(seconds>5)hud.Hide();
+                if(seconds>7)session.Stop();
+                if(session.Completion.IsCompleted || seconds>24)frame.Continue=false;
+            };
+            try{timer.Start();System.Windows.Threading.Dispatcher.PushFrame(frame);}
+            finally{timer.Stop();sound.Stop();hud.Close();game.Close();}
+            Require(session.Completion.IsCompleted,"recording did not complete");
+            Require(session.Completion.Result==null,"recorder: "+session.Completion.Result);
+        }
+    }
     [DllImport("user32",SetLastError=true)] static extern bool GetWindowDisplayAffinity(IntPtr hwnd,out uint affinity);
     [DllImport("user32")] static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr extra);
     static byte SurfaceAlpha(Window window){
